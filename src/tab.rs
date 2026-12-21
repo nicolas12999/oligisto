@@ -1,4 +1,4 @@
-//! Lo que la interfaz sabe de cada pestaña.
+//! What the interface knows about each tab.
 
 use crate::address;
 use crate::engine::{Engine, EngineTab};
@@ -11,28 +11,28 @@ const DRAW_FPS: u16 = 60;
 
 pub const ZOOM_STEPS: [f32; 13] = [0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
-/// El tamaño al que se le ha dicho al motor que pinte.
+/// The size the engine has been told to paint at.
 #[derive(Clone, Copy, PartialEq)]
 struct Geometry {
     width: u32,
     height: u32,
-    /// Píxeles del dispositivo por píxel CSS: la escala de la pantalla por el zoom.
+    /// Device pixels per CSS pixel: the scale of the screen times the zoom.
     scale: f32,
 }
 
-/// La textura del motor, registrada en egui.
+/// The engine's texture, registered in egui.
 struct PageTexture {
     engine_id: u64,
     egui_id: egui::TextureId,
     size: [u32; 2],
 }
 
-/// La página de error va por el mismo camino que cualquier otra y en la misma dirección que la
-/// que ha fallado, así que hay que llevar la cuenta de cuál de las dos es la que se carga.
+/// The error page takes the same path as any other and has the address of the one that failed, so
+/// somebody has to keep track of which of the two is loading.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ErrorPage {
     None,
-    /// Se le ha pedido al motor, que todavía no ha empezado.
+    /// The engine has been asked for it, but has not started yet.
     Requested,
     Loading(NavigationId),
     Shown,
@@ -41,46 +41,46 @@ pub enum ErrorPage {
 pub struct Tab {
     pub engine: EngineTab,
     pub title: String,
-    /// La dirección de la página, o la de la navegación en curso.
+    /// The address of the page, or that of the navigation under way.
     pub url: String,
-    /// Lo que hay escrito en la barra de direcciones.
-    pub address: String,
     pub loading: bool,
     pub error_page: ErrorPage,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub zoom: f32,
     pub favicon: Option<egui::TextureHandle>,
+    /// The icon just as the site sends it, to save it with the bookmark.
+    pub favicon_bytes: Option<Vec<u8>>,
     pub hover_url: Option<String>,
     pub cursor: CursorShape,
-    /// El foco de la página está en un campo de texto.
+    /// The focus of the page is in a text field.
     pub editable: bool,
-    /// La última posición del ratón enviada a la página, en píxeles CSS.
+    /// The last mouse position sent to the page, in CSS pixels.
     pub pointer: Option<egui::Pos2>,
-    /// El botón principal se pulsó sobre la página y sigue pulsado.
+    /// The main button was pressed over the page and is still down.
     pub pressed: bool,
-    /// Lo que hay bajo el último clic derecho.
+    /// What is under the last right click.
     pub hit: Option<HitTestResponse>,
     hit_token: u64,
-    /// El motivo, si la pestaña ha dejado de funcionar.
+    /// The reason, if the tab has crashed.
     pub crashed: Option<String>,
     geometry: Option<Geometry>,
     texture: Option<PageTexture>,
 }
 
 impl Tab {
-    pub fn new(engine: EngineTab) -> Self {
+    pub fn new(engine: EngineTab, zoom: f32) -> Self {
         Self {
             engine,
             title: String::new(),
             url: String::new(),
-            address: String::new(),
             loading: false,
             error_page: ErrorPage::None,
             can_go_back: false,
             can_go_forward: false,
-            zoom: 1.0,
+            zoom,
             favicon: None,
+            favicon_bytes: None,
             hover_url: None,
             cursor: CursorShape::default(),
             editable: false,
@@ -103,7 +103,7 @@ impl Tab {
     }
 
     pub fn navigate(&mut self, url: String) {
-        self.set_url(&url);
+        self.url.clone_from(&url);
         self.loading = true;
         self.send(TabCommand::Navigate { url });
     }
@@ -111,11 +111,6 @@ impl Tab {
     pub fn reload(&mut self, ignore_cache: bool) {
         self.loading = true;
         self.send(TabCommand::Reload { ignore_cache });
-    }
-
-    pub fn set_url(&mut self, url: &str) {
-        self.url = url.to_string();
-        self.address = address::display(url).to_string();
     }
 
     pub fn label(&self) -> &str {
@@ -128,7 +123,7 @@ impl Tab {
         }
     }
 
-    /// Una pestaña que no se ve no gasta GPU.
+    /// A tab that is not visible uses no GPU.
     pub fn set_visible(&self, visible: bool) {
         self.send(if visible {
             TabCommand::ResumeDrawing { fps: DRAW_FPS }
@@ -147,8 +142,8 @@ impl Tab {
         self.zoom = next.copied().unwrap_or(current);
     }
 
-    /// Ajusta el motor al hueco de la página, en puntos de egui. El zoom reduce el tamaño en
-    /// píxeles CSS y aumenta la escala, así que el texto se vuelve a componer y sale nítido.
+    /// Fits the engine to the room for the page, in egui points. Zoom reduces the size in CSS
+    /// pixels and increases the scale, so text is laid out again and stays sharp.
     pub fn set_geometry(&mut self, area: egui::Vec2, pixels_per_point: f32) {
         let geometry = Geometry {
             width: (area.x / self.zoom).round().max(1.0) as u32,
@@ -180,17 +175,17 @@ impl Tab {
     }
 
     pub fn set_hit(&mut self, token: HitTestToken, hit: HitTestResponse) {
-        // La respuesta a un clic anterior ya no interesa.
+        // The answer to an earlier click does not matter any more.
         if token.0 == self.hit_token {
             self.hit = Some(hit);
         }
     }
 
-    /// La textura con el último fotograma y su tamaño en píxeles.
+    /// The texture with the latest frame and its size in pixels.
     pub fn texture(&mut self, engine: &Engine, frame: &eframe::Frame) -> Option<(egui::TextureId, [u32; 2])> {
         if let Some((engine_id, size)) = engine.frame(self.id()) {
-            // El motor reutiliza la textura mientras no cambie el tamaño, y registrarla en cada
-            // fotograma sería caro.
+            // The engine reuses the texture while the size stays the same, and registering it on
+            // every frame would be expensive.
             if self.texture.as_ref().is_none_or(|t| t.engine_id != engine_id) {
                 if let (Some(view), Some(state)) = (engine.texture_view(engine_id), frame.wgpu_render_state()) {
                     self.free_texture(frame);
@@ -217,7 +212,7 @@ impl Tab {
     }
 }
 
-/// Decodifica el icono de un sitio. Son bytes de la web, así que se limita lo que puede ocupar.
+/// Decodes the icon of a site. These are bytes from the web, so what they may take up is limited.
 pub fn decode_favicon(bytes: &[u8]) -> Option<egui::ColorImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()

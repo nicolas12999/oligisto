@@ -1,72 +1,107 @@
-# Óxido
+# Oligisto
 
-Un navegador web de escritorio escrito en Rust, sobre el motor
-[Gosub](https://github.com/gosub-io/gosub-engine). La interfaz es
-[egui](https://github.com/emilk/egui) y las páginas las pinta
-[Vello](https://github.com/linebender/vello) en la GPU. No hay GTK, Qt ni ningún webview.
+A desktop web browser written in Rust, on top of the
+[Gosub](https://github.com/gosub-io/gosub-engine) engine. The interface is
+[egui](https://github.com/emilk/egui), and [Vello](https://github.com/linebender/vello) paints the
+pages on the GPU. There is no GTK, no Qt and no webview.
 
-Está empezando: sirve para leer páginas y rellenar formularios sencillos, no para el día a día.
+It is at an early stage: good for reading pages and filling in simple forms, not for everyday
+browsing. The interface is in Spanish.
 
-## Compilar y ejecutar
+## Build and run
 
-Hace falta [rustup](https://rustup.rs), un compilador de C y una GPU con Vulkan (o Mesa, que
-también lo hace por software). No se necesita ninguna biblioteca de desarrollo del sistema.
+You need [rustup](https://rustup.rs), a C compiler and a GPU with Vulkan. No system development
+libraries are required.
+
+Without a GPU, Mesa can run Vulkan in software (llvmpipe), but the browser may freeze on a blank page
+at startup: seen with Mesa 26.1.6, it is a deadlock inside the driver.
 
 ```bash
-cargo run --release                      # página de inicio
-cargo run --release -- gosub.io          # abre una dirección
-cargo run -- --perfil /tmp/prueba        # con un perfil aparte
+cargo run --release                      # home page
+cargo run --release -- gosub.io          # open an address
+cargo run --release -- --incognito       # private window
+cargo run -- --profile /tmp/test         # use a separate profile
 ```
 
-`rust-toolchain.toml` fija la versión de Rust. La primera compilación descarga y compila el
-motor entero, y tarda unos minutos.
+`rust-toolchain.toml` pins the Rust version. The first build downloads and compiles the whole
+engine, which takes a few minutes.
 
-El perfil se guarda en `~/.local/share/oxido-browser`. `RUST_LOG=debug` muestra lo que hace el
-motor.
+`RUST_LOG=debug` shows what the engine is doing.
 
-## Qué hace ya
+## The interface
 
-- Pestañas, historial, recarga, zoom y página de inicio.
-- Barra de direcciones que distingue direcciones de búsquedas (`? texto` fuerza la búsqueda) y
-  sugiere marcadores y páginas visitadas.
-- Marcadores, cookies, historial y `localStorage` guardados en disco.
-- Formularios, portapapeles, menú contextual y descargas.
-- Páginas de error que explican qué ha pasado, también con certificados no válidos.
+It follows the idea behind [Zen](https://zen-browser.app): the page takes up nearly the whole
+window, and everything else shows up when it is needed.
 
-| Atajo | |
+- **The sidebar is hidden.** It slides in when the mouse reaches the left edge, and `Ctrl+B` pins
+  it. It holds the tabs, the bookmarks, navigation, the menu and the window buttons.
+- **The address bar floats** over the page. `Ctrl+L` opens it with the current address and
+  `Ctrl+T` opens it empty, for a new tab.
+- **The window has no system frame.** Drag its top edge or any gap in the sidebar to move it, and
+  double-click there to maximize it.
+
+| Shortcut | |
 |---|---|
-| `Ctrl+T` / `Ctrl+W` / `Ctrl+Mayús+T` | Abrir, cerrar y reabrir pestaña |
-| `Ctrl+Tab`, `Ctrl+1`…`9` | Cambiar de pestaña |
-| `Ctrl+L` o `Alt+D` | Ir a la barra de direcciones |
-| `Alt+←` / `Alt+→` | Atrás y adelante |
-| `Ctrl+R` o `F5`, `Ctrl+Mayús+R` | Recargar, y recargar sin caché |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Open, close and reopen a tab |
+| `Ctrl+Tab`, `Ctrl+1`…`9` | Switch tabs |
+| `Ctrl+L` or `Alt+D` | Open the address bar |
+| `Ctrl+B` | Pin or hide the sidebar |
+| `Ctrl+Shift+P` | New private window |
+| `Ctrl+H` | History |
+| `Ctrl+,` | Settings |
+| `Alt+←` / `Alt+→` | Back and forward |
+| `Ctrl+R` or `F5`, `Ctrl+Shift+R` | Reload, and reload bypassing the cache |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom |
-| `Ctrl+D` | Añadir o quitar el marcador |
-| `Ctrl+clic` o clic central | Abrir el enlace en otra pestaña |
+| `Ctrl+D` | Add or remove a bookmark |
+| `Ctrl+click` or middle click | Open a link in another tab |
 
-## Qué falta
+## What it does
 
-- **JavaScript.** El motor tiene un primer soporte con V8, desactivado aquí: solo funciona sin
-  aislar el proceso que pinta la página.
-- **Aislar el renderizado.** En Linux el motor ejecuta la red, las cookies, el almacenamiento y la
-  decodificación de imágenes en procesos restringidos, pero con Vello el HTML y el CSS se procesan
-  en el proceso principal. Tenlo en cuenta antes de abrir páginas en las que no confías.
-- Buscar en la página, seleccionar texto, selectores de fecha y color, navegación privada y
-  recuperar las pestañas al volver a abrir.
-- Audio, vídeo, animaciones y transformaciones CSS: todavía no están en el motor.
+- Tabs, zoom, forms, clipboard, context menu and downloads.
+- An address bar that tells addresses from searches (`? text` forces a search) and suggests
+  bookmarks and visited pages.
+- History by day, with search, and a way to forget one page or all of them.
+- Settings: theme, sidebar, default zoom, search engine, downloads folder, and clearing the history
+  or the cookies and site data.
+- Error pages that explain what went wrong, invalid certificates included.
 
-## El código
+### Your data
 
-| Archivo | |
+The profile lives in `~/.local/share/oligisto`: settings, bookmarks, history, cookies and
+`localStorage`.
+
+**A private window** is a separate process that keeps visited pages, cookies and site data in
+memory only, so they are gone when it closes. It does share the bookmarks and the settings with the
+regular windows, and the files you download stay. It does not hide what you do from the sites you
+visit or from your internet provider.
+
+## What is missing
+
+- **JavaScript.** The engine has initial support through V8, which is off here: it only works
+  without isolating the process that renders the page. This is also why the search engines on offer
+  are the ones that work without it.
+- **Isolated rendering.** On Linux the engine runs the network, cookies, storage and image decoding
+  in sandboxed processes, but with Vello the HTML and CSS are handled in the main process. Keep that
+  in mind before opening pages you do not trust.
+- Find in page, text selection, date and colour pickers, and restoring tabs on startup.
+- Audio, video, and CSS animations and transforms: the engine does not have them yet.
+
+## The code
+
+| File | |
 |---|---|
-| `src/main.rs`, `src/cli.rs` | Arranque y línea de órdenes |
-| `src/engine.rs` | Arranca Gosub, crea pestañas y trae sus eventos al hilo de la interfaz |
-| `src/gpu.rs` | Presta a Vello el dispositivo wgpu de egui |
-| `src/app.rs`, `src/app/ui.rs` | Estado del navegador, atajos y ventana |
-| `src/tab.rs`, `src/keys.rs` | Cada pestaña, y la traducción del teclado |
-| `src/address.rs` | Dirección o búsqueda |
-| `src/pages.rs`, `src/load_error.rs` | Páginas de inicio y de error |
-| `src/profile.rs`, `src/downloads.rs` | Datos en disco y descargas |
+| `src/main.rs`, `src/cli.rs` | Startup and command line |
+| `src/engine.rs` | Starts Gosub, creates tabs and brings its events to the interface thread |
+| `src/gpu.rs` | Lends egui's wgpu device to Vello |
+| `src/app.rs` | Browser state, engine events and shortcuts |
+| `src/app/ui.rs` | The page, notices and downloads |
+| `src/app/sidebar.rs`, `src/app/omnibox.rs` | The sidebar and the address bar |
+| `src/app/panels.rs` | Settings and history |
+| `src/app/window.rs`, `src/app/theme.rs` | The frameless window, and colours, typeface and icons |
+| `src/tab.rs`, `src/keys.rs` | Each tab, and keyboard translation |
+| `src/address.rs` | Address or search |
+| `src/pages.rs`, `src/load_error.rs` | Home and error pages |
+| `src/profile.rs`, `src/settings.rs`, `src/history.rs`, `src/downloads.rs` | Data on disk and downloads |
 
 ```bash
 cargo test
@@ -74,12 +109,19 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-### Actualizar el motor
+### Updating the engine
 
-Gosub no publica versiones, así que `Cargo.toml` lo fija a un commit. Para cambiarlo:
+Gosub does not publish releases, so `Cargo.toml` pins it to a commit. To change it:
 
-1. Pon el commit nuevo en el `rev` de las tres dependencias `gosub_*`.
-2. Copia el `[patch.crates-io]` del `Cargo.toml` del motor: Cargo no hereda los parches de una
-   dependencia.
-3. Comprueba que `eframe` y `vello` siguen en las mismas versiones que usa el motor, porque
-   comparten los tipos de wgpu.
+1. Put the new commit in the `rev` of the three `gosub_*` dependencies.
+2. Copy the `[patch.crates-io]` section from the engine's `Cargo.toml`: Cargo does not inherit
+   patches from a dependency.
+3. Check that `eframe`, `vello` and `rusqlite` are still on the versions the engine uses. The first
+   two share wgpu types with it, and only one copy of SQLite can be linked.
+4. Run the tests. The history reads the engine's tables directly, and one of them checks that they
+   have not changed.
+
+## Credits
+
+The typeface is [Inter](https://rsms.me/inter/) (OFL licence, in `assets/fonts`) and the icons are
+from [Phosphor](https://phosphoricons.com).

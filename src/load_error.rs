@@ -1,8 +1,8 @@
-//! Recupera la clase de los errores de red que el motor entrega como texto.
+//! Recovers the kind of the network errors that the engine delivers as text.
 //!
-//! Con el proceso de red aislado, el motor (commit 75b6fbed) pierde por el camino el tipo del
-//! error y lo entrega como `LoadError::Other` con el mensaje de `gosub-sonar`. Los prefijos son
-//! los de sus `Display`. Cuando el motor conserve el tipo, este módulo sobra.
+//! With the network process isolated, the engine (commit 75b6fbed) loses the type of the error
+//! along the way and delivers it as `LoadError::Other` with the message of `gosub-sonar`. The
+//! prefixes are those of its `Display`. Once the engine keeps the type, this module can go.
 
 use gosub_engine::events::{BlockReason, LoadError, TlsFailureKind};
 
@@ -41,7 +41,7 @@ pub fn classify(error: LoadError) -> LoadError {
             ("certificate revoked", TlsFailureKind::Revoked),
             ("invalid certificate", TlsFailureKind::InvalidCertificate),
         ];
-        // `certificate expired (ejemplo.com): detalle`
+        // `certificate expired (example.com): detail`
         let host = tls.split_once('(').and_then(|(_, rest)| rest.split_once(')'));
         let host = host.map_or("", |(host, _)| host);
         let kind = KINDS.into_iter().find(|(prefix, _)| tls.starts_with(prefix));
@@ -66,7 +66,7 @@ mod tests {
         })
     }
 
-    /// Mensajes copiados de lo que entrega el motor.
+    /// Messages copied from what the engine delivers.
     #[test]
     fn network_messages_get_their_kind_back() {
         assert!(matches!(

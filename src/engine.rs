@@ -1,12 +1,16 @@
-//! La capa sobre `GosubEngine`: lo arranca, crea pestañas y trae sus eventos al hilo de la
-//! interfaz.
+//! The layer over `GosubEngine`: starts it, creates tabs and brings its events to the interface
+//! thread.
 
 use crate::gpu::Gpu;
-use crate::profile::{History, Profile};
+use crate::history::History;
+use crate::pages::Look;
+use crate::profile::Profile;
 use anyhow::{anyhow, Context as _, Result};
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
+use gosub_engine::cookies::{CookieJarHandle, CookieStoreHandle};
 use gosub_engine::events::{EngineEvent, TabCommand};
+use gosub_engine::storage::StorageService;
 use gosub_engine::tab::{TabHandle, TabId};
 use gosub_engine::zone::{Zone, ZoneConfig, ZoneId};
 use gosub_engine::{DefaultRenderConfig, GosubEngine, Setting};
@@ -24,20 +28,20 @@ use vello::wgpu;
 
 pub type AppConfig = DefaultRenderConfig<VelloBackend<Gpu>>;
 
-/// La zona es el perfil: con otro identificador, las cookies guardadas no se encontrarían.
+/// The zone is the profile: with another identifier, the saved cookies would not be found.
 const ZONE: Uuid = Uuid::from_u128(0x6f78_6964_6f00_4000_8000_0000_0000_0001);
 
 const MAX_TABS: usize = 256;
 
-/// Una pestaña del motor y la cola de órdenes que le llegan.
+/// A tab of the engine and the queue of commands for it.
 pub struct EngineTab {
     pub handle: TabHandle,
     commands: UnboundedSender<TabCommand>,
 }
 
 impl EngineTab {
-    /// Manda una orden sin esperar. Las órdenes llegan en el orden en que se mandan, que es lo
-    /// que hace que al teclear deprisa no se cambien las letras de sitio.
+    /// Sends a command without waiting. Commands arrive in the order they were sent, which is what
+    /// keeps letters in place when typing fast.
     pub fn send(&self, command: TabCommand) {
         let _ = self.commands.send(command);
     }
@@ -49,16 +53,18 @@ pub struct Engine {
     compositor: Arc<DefaultCompositor>,
     gpu: Arc<Gpu>,
     history: Arc<History>,
+    storage: Arc<StorageService>,
+    cookies: Option<CookieStoreHandle>,
     events: mpsc::Receiver<EngineEvent>,
-    // El último, para que se destruya después de todo lo que corre en él.
+    // Last, so that it is dropped after everything that runs on it.
     runtime: Runtime,
 }
 
 impl Engine {
-    pub fn start(ctx: &egui::Context, render_state: &RenderState, profile: Profile) -> Result<Self> {
+    pub fn start(ctx: &egui::Context, render_state: &RenderState, profile: Profile, look: Arc<Look>) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
-            .thread_name("oxido-engine")
+            .thread_name("oligisto-engine")
             .build()
             .context("no se puede arrancar tokio")?;
         let guard = runtime.enter();
@@ -75,9 +81,9 @@ impl Engine {
             .settings()
             .set_transient("engine.zone.max_tabs", Setting::UInt(MAX_TABS))
             .map_err(|e| anyhow!("ajustes del motor: {e}"))?;
-        crate::pages::register(engine.internal_pages(), profile.history.clone());
+        crate::pages::register(engine.internal_pages(), profile.history.clone(), look);
 
-        // Antes de `start`: el canal solo entrega lo que se emite después de suscribirse.
+        // Before `start`: the channel only delivers what is sent after subscribing.
         let events = forward_events(&runtime, &engine, ctx.clone());
         let run = engine.start().map_err(|e| anyhow!("motor: {e}"))?;
         runtime.spawn(run);
@@ -86,6 +92,8 @@ impl Engine {
             .max_tabs(MAX_TABS)
             .build()
             .map_err(|e| anyhow!("zona: {e}"))?;
+        let storage = profile.services.storage.clone();
+        let cookies = profile.services.cookie_store.clone();
         let zone = engine
             .zone_builder()
             .config(config)
@@ -101,6 +109,8 @@ impl Engine {
             compositor,
             gpu,
             history: profile.history,
+            storage,
+            cookies,
             events,
             runtime,
         })
@@ -108,6 +118,28 @@ impl Engine {
 
     pub fn history(&self) -> &History {
         &self.history
+    }
+
+    /// Deletes the cookies and the `localStorage` of every site.
+    pub fn clear_site_data(&self) -> Result<()> {
+        if let Some(jar) = self.cookie_jar() {
+            jar.write().clear();
+        }
+        let zone = ZoneId::from(ZONE);
+        for (partition, origin) in self.storage.local_areas(zone)? {
+            self.storage.local_for(zone, &partition, &origin)?.clear()?;
+        }
+        Ok(())
+    }
+
+    /// The jar in use, which the engine keeps in an isolated process where it can.
+    fn cookie_jar(&self) -> Option<CookieJarHandle> {
+        #[cfg(target_os = "linux")]
+        if let Some(vault) = self.engine.cookie_vault() {
+            use gosub_engine::cookie_vault::client::VaultCookieJar;
+            return Some(VaultCookieJar::new(vault.clone(), ZoneId::from(ZONE)).handle());
+        }
+        self.cookies.as_ref()?.jar_for(ZoneId::from(ZONE))
     }
 
     pub fn next_event(&self) -> Option<EngineEvent> {
@@ -121,7 +153,7 @@ impl Engine {
                 self.zone
                     .tab_builder()
                     .title("")
-                    // Vello necesita un tamaño distinto de cero para crear la textura.
+                    // Vello needs a size other than zero to create the texture.
                     .viewport(Viewport::new(0, 0, width.max(1), height.max(1)))
                     .create(),
             )
@@ -146,11 +178,11 @@ impl Engine {
         self.compositor.frames_arc().write().remove(&id);
     }
 
-    /// La textura con el último fotograma de la pestaña: su identificador y su tamaño en píxeles.
+    /// The texture with the latest frame of the tab: its identifier and its size in pixels.
     pub fn frame(&self, id: TabId) -> Option<(u64, [u32; 2])> {
         match self.compositor.frame_for(id)? {
             ExternalHandle::WgpuTextureId { id, width, height, .. } => Some((id, [width, height])),
-            // Vello solo entrega texturas; cualquier otra cosa sería un cambio del motor.
+            // Vello only hands out textures; anything else would be a change in the engine.
             other => {
                 log::warn!("fotograma de un tipo inesperado: {other:?}");
                 None
@@ -162,8 +194,8 @@ impl Engine {
         self.gpu.get_texture(id).map(|(_, view)| view)
     }
 
-    /// Para el motor y escribe lo que quede pendiente. Con límite: cerrar la ventana no puede
-    /// quedarse esperando a un servidor que no responde.
+    /// Stops the engine and writes what is pending. With a limit: closing the window cannot wait
+    /// for a server that does not answer.
     pub fn shutdown(&mut self) {
         let Self { runtime, engine, .. } = self;
         let result = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(5), engine.shutdown()).await });
@@ -185,7 +217,7 @@ fn forward_events(
     runtime.spawn(async move {
         loop {
             match events.recv().await {
-                // El compositor ya pide repintar con cada fotograma.
+                // The compositor already asks for a repaint with every frame.
                 Ok(EngineEvent::Redraw { .. }) => {}
                 Ok(event) => {
                     if tx.send(event).is_err() {

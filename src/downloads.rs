@@ -1,11 +1,11 @@
-//! Descargas: el motor las ofrece y aquí se deciden, se nombran y se siguen.
+//! Downloads: the engine offers them, and here they are decided on, named and followed.
 
 use gosub_engine::events::{DownloadId, DownloadOfferId, EngineEvent, TabCommand};
 use gosub_engine::tab::TabId;
 use std::path::{Path, PathBuf};
 
 pub enum State {
-    /// El motor ya tiene la respuesta, y espera a que el usuario decida.
+    /// The engine has the response already, and waits for the user to decide.
     Offered {
         offer: DownloadOfferId,
         url: String,
@@ -37,7 +37,7 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    /// Atiende los eventos de descargas. `false` si `event` es de otra cosa.
+    /// Handles download events. `false` if `event` is about something else.
     pub fn on_event(&mut self, event: &EngineEvent) -> bool {
         match event {
             EngineEvent::DownloadRequested {
@@ -82,7 +82,7 @@ impl Downloads {
         true
     }
 
-    /// Acepta la oferta y devuelve la orden que la guarda en `dir`.
+    /// Accepts the offer and returns the command that saves it in `dir`.
     pub fn accept(&mut self, id: DownloadId, dir: &Path) -> Option<TabCommand> {
         let download = self.find(id)?;
         let State::Offered { offer, url } = &download.state else {
@@ -103,7 +103,7 @@ impl Downloads {
         self.list.retain(|d| d.id != id);
     }
 
-    /// Una pestaña cerrada se lleva sus ofertas y sus transferencias, no lo ya terminado.
+    /// A closed tab takes its offers and transfers with it, but not what is already finished.
     pub fn tab_closed(&mut self, tab: TabId) {
         self.list
             .retain(|d| d.tab != tab || matches!(d.state, State::Done { .. } | State::Failed { .. }));
@@ -120,15 +120,15 @@ impl Downloads {
     }
 }
 
-/// El nombre que propone el servidor, reducido a uno que solo puede acabar en la carpeta de
-/// descargas: sin rutas, sin caracteres de control y sin punto inicial, que lo ocultaría.
+/// The name the server suggests, reduced to one that can only end up in the downloads folder: no
+/// paths, no control characters and no leading dot, which would hide it.
 fn safe_name(suggested: &str) -> String {
     let base = suggested.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = base
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect();
-    // Los sistemas de archivos cuentan bytes (255); se deja sitio para el sufijo ` (n)`.
+    // File systems count bytes (255); this leaves room for the ` (n)` suffix.
     let mut name = clean.trim().trim_start_matches('.').to_string();
     while name.len() > 200 {
         name.pop();
@@ -140,7 +140,7 @@ fn safe_name(suggested: &str) -> String {
     }
 }
 
-/// `dir/name`, o `dir/name (2)`... si ya existe: descargar nunca pisa un archivo.
+/// `dir/name`, or `dir/name (2)`... if it exists: a download never overwrites a file.
 fn free_path(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     if !path.exists() {
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn existing_files_are_kept() {
-        let dir = std::env::temp_dir().join(format!("oxido-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oligisto-names-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(free_path(&dir, "a.txt"), dir.join("a.txt"));
         std::fs::write(dir.join("a.txt"), "").unwrap();

@@ -1,10 +1,10 @@
-//! Traduce el teclado de egui a las órdenes del motor, que usa los nombres del DOM.
+//! Translates egui's keyboard into commands for the engine, which uses the DOM names.
 
 use eframe::egui::{Event, Key, Modifiers as EguiModifiers};
 use gosub_engine::events::{Modifiers, TabCommand};
 
-/// Lo que la página recibe de los eventos de este fotograma. `editable` indica si el foco está
-/// en un campo de texto.
+/// What the page gets out of the events of this frame. `editable` tells whether the focus is in a
+/// text field.
 pub fn commands(events: &[Event], editable: bool) -> Vec<TabCommand> {
     events.iter().flat_map(|event| translate(event, editable)).collect()
 }
@@ -12,13 +12,13 @@ pub fn commands(events: &[Event], editable: bool) -> Vec<TabCommand> {
 fn translate(event: &Event, editable: bool) -> Vec<TabCommand> {
     match event {
         Event::Text(text) if editable => vec![TabCommand::TextInput { text: text.clone() }],
-        // Fuera de un campo las letras son teclas: el espacio baja la página o pulsa un botón, y
-        // una lista desplegable busca por la inicial.
+        // Outside a field letters are keys: space scrolls the page or presses a button, and a
+        // drop-down list searches by initial.
         Event::Text(text) => text
             .chars()
             .map(|c| key_down(&c.to_string(), Modifiers::empty()))
             .collect(),
-        // egui convierte estas combinaciones en eventos propios.
+        // egui turns these combinations into events of their own.
         Event::Copy => vec![key_down("c", Modifiers::CONTROL)],
         Event::Cut => vec![key_down("x", Modifiers::CONTROL)],
         Event::Paste(text) => vec![TabCommand::TextInput { text: text.clone() }],
@@ -31,8 +31,8 @@ fn translate(event: &Event, editable: bool) -> Vec<TabCommand> {
             let chord = modifiers.ctrl || modifiers.mac_cmd;
             match named(*key) {
                 Some(name) => vec![key_down(name, translate_modifiers(*modifiers))],
-                // Una letra suelta llega aparte, como `Text`, con la distribución del teclado y
-                // las mayúsculas ya aplicadas.
+                // A plain letter arrives separately, as `Text`, with the keyboard layout and the
+                // capitals already applied.
                 None if chord && key.name().len() == 1 => {
                     vec![key_down(&key.name().to_lowercase(), translate_modifiers(*modifiers))]
                 }
@@ -93,7 +93,7 @@ mod tests {
         }
     }
 
-    /// `(tecla, modificadores)` de cada pulsación, y `texto:...` de cada texto.
+    /// `(key, modifiers)` for each key press, and `text:...` for each text.
     fn seen(events: &[Event], editable: bool) -> Vec<(String, Modifiers)> {
         commands(events, editable)
             .into_iter()
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn typing_arrives_once() {
-        // egui manda la tecla y además el texto que produce.
+        // egui sends the key and also the text it produces.
         let events = [press(Key::A, EguiModifiers::SHIFT), Event::Text("Á".into())];
         assert_eq!(seen(&events, true), [("texto:Á".to_string(), Modifiers::empty())]);
     }

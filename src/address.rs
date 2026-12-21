@@ -1,40 +1,37 @@
-//! La barra de direcciones: decide si lo escrito es una dirección o una búsqueda.
+//! The address bar: decides whether what was typed is an address or a search.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 use url::{Host, Url};
 
-/// La versión ligera de DuckDuckGo, que funciona sin JavaScript. La otra que hay sin él
-/// (`html.duckduckgo.com`) el motor la deja en blanco.
-pub const SEARCH_URL: &str = "https://lite.duckduckgo.com/lite/";
-
-/// La página de inicio, que sirve [`crate::pages`].
+/// The home page, served by [`crate::pages`].
 pub const HOME: &str = "gosub://home";
 
-/// Esquemas que se abren tal cual. Una lista cerrada, porque `localhost:8080` también se
-/// analiza como una URL válida (de esquema `localhost`).
+/// Schemes that are opened as they are. A closed list, because `localhost:8080` also parses as a
+/// valid URL (with the scheme `localhost`).
 const SCHEMES: [&str; 9] = [
     "http", "https", "file", "data", "gosub", "about", "gemini", "gopher", "finger",
 ];
 
-/// La URL a la que lleva lo que el usuario ha escrito, o `None` si no ha escrito nada.
-pub fn resolve(input: &str) -> Option<String> {
+/// The URL that what the user typed leads to, or `None` if nothing was typed. `engine` is the search
+/// engine, as [`Settings::search_template`](crate::settings::Settings::search_template) gives it.
+pub fn resolve(input: &str, engine: &str) -> Option<String> {
     let input = input.trim();
     if input.is_empty() {
         return None;
     }
-    // `? texto` fuerza una búsqueda, para lo que parece un dominio sin serlo (`node.js`).
+    // `? text` forces a search, for what looks like a domain and is not (`node.js`).
     if let Some(query) = input.strip_prefix('?') {
-        return Some(search(query.trim()));
+        return Some(search(query.trim(), engine));
     }
     if let Ok(url) = Url::parse(input) {
         if SCHEMES.contains(&url.scheme()) {
             return Some(url.into());
         }
     }
-    as_host(input).or_else(|| Some(search(input)))
+    as_host(input).or_else(|| Some(search(input, engine)))
 }
 
-/// La dirección tal como se enseña en la barra: vacía en la página de inicio.
+/// The address as it is shown in the bar: empty on the home page.
 pub fn display(url: &str) -> &str {
     if url == HOME || url == "about:blank" {
         ""
@@ -43,8 +40,16 @@ pub fn display(url: &str) -> &str {
     }
 }
 
-/// A dónde lleva un enlace de la página `base`, o `None` si la página no puede abrirlo: una web no
-/// llega a los archivos locales ni a las páginas internas, tampoco en una pestaña nueva.
+/// Just the site, where the whole address does not fit: `es.wikipedia.org`.
+pub fn site(url: &str) -> String {
+    match Url::parse(url).ok().as_ref().and_then(Url::host_str) {
+        Some(host) => host.strip_prefix("www.").unwrap_or(host).to_string(),
+        None => url.to_string(),
+    }
+}
+
+/// Where a link in the page `base` leads, or `None` if the page may not open it: a website does not
+/// get to local files or internal pages, not even in a new tab.
 pub fn link_target(base: &str, href: &str) -> Option<String> {
     let base = Url::parse(base).ok()?;
     let target = base.join(href).ok()?;
@@ -53,7 +58,7 @@ pub fn link_target(base: &str, href: &str) -> Option<String> {
     allowed.then(|| target.into())
 }
 
-/// La conexión con el sitio no va cifrada. El propio equipo no cuenta: no sale a la red.
+/// The connection to the site is not encrypted. This computer does not count: nothing leaves it.
 pub fn is_insecure(url: &str) -> bool {
     let Ok(url) = Url::parse(url) else { return false };
     url.scheme() == "http"
@@ -65,18 +70,18 @@ pub fn is_insecure(url: &str) -> bool {
         }
 }
 
-pub fn search(query: &str) -> String {
+fn search(query: &str, engine: &str) -> String {
     let query: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    format!("{SEARCH_URL}?q={query}")
+    engine.replacen("%s", &query, 1)
 }
 
-/// `ejemplo.com/ruta`, `localhost:3000`, `192.168.1.1`... con el esquema que le corresponde.
+/// `example.com/path`, `localhost:3000`, `192.168.1.1`... with the scheme that suits it.
 fn as_host(input: &str) -> Option<String> {
     if input.contains(char::is_whitespace) {
         return None;
     }
     let authority = input.split(['/', '?', '#']).next()?;
-    // `alguien@ejemplo.com` es un correo, no una dirección con usuario.
+    // `someone@example.com` is an email address, not a host with a user name.
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
@@ -88,7 +93,7 @@ fn as_host(input: &str) -> Option<String> {
             .strip_prefix('[')
             .and_then(|h| h.strip_suffix(']'))
             .is_some_and(|h| h.parse::<Ipv6Addr>().is_ok());
-    // Un nombre de la red local (`servidor:8080`) solo se distingue de una palabra por el puerto.
+    // Only the port tells a name on the local network (`server:8080`) from a word.
     let scheme = if local || (has_port && !host.contains('.')) {
         "http"
     } else if looks_like_domain(host) {
@@ -106,7 +111,8 @@ fn split_port(authority: &str) -> (&str, bool) {
     }
 }
 
-/// Etiquetas no vacías y un dominio de primer nivel de letras: descarta `3.14` y `hola...`.
+/// Labels that are not empty and a top-level domain made of letters: rules out `3.14` and
+/// `hello...`.
 fn looks_like_domain(host: &str) -> bool {
     let host = host.strip_suffix('.').unwrap_or(host);
     let Some((rest, tld)) = host.rsplit_once('.') else {
@@ -123,13 +129,15 @@ fn looks_like_domain(host: &str) -> bool {
 mod tests {
     use super::*;
 
+    const ENGINE: &str = "https://find.test/?q=%s&lang=es";
+
     fn to(input: &str) -> String {
-        resolve(input).unwrap()
+        resolve(input, ENGINE).unwrap()
     }
 
     #[test]
     fn nothing_goes_nowhere() {
-        assert_eq!(resolve("   "), None);
+        assert_eq!(resolve("   ", ENGINE), None);
     }
 
     #[test]
@@ -169,14 +177,21 @@ mod tests {
             "c++ vs rust",
             "javascript:alert(1)",
         ] {
-            assert!(to(query).starts_with(SEARCH_URL), "{query} -> {}", to(query));
+            assert!(to(query).starts_with("https://find.test/"), "{query} -> {}", to(query));
         }
-        assert_eq!(to("a&b c"), format!("{SEARCH_URL}?q=a%26b+c"));
+        assert_eq!(to("a&b c"), "https://find.test/?q=a%26b+c&lang=es");
     }
 
     #[test]
     fn question_mark_forces_a_search() {
-        assert_eq!(to("? node.js"), format!("{SEARCH_URL}?q=node.js"));
+        assert_eq!(to("? node.js"), "https://find.test/?q=node.js&lang=es");
+    }
+
+    #[test]
+    fn sites_are_named_by_host() {
+        assert_eq!(site("https://www.a.test/x?y"), "a.test");
+        assert_eq!(site("http://127.0.0.1:8080/"), "127.0.0.1");
+        assert_eq!(site("file:///tmp/a.html"), "file:///tmp/a.html");
     }
 
     #[test]

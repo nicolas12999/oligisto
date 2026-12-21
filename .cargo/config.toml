@@ -1,5 +1,5 @@
-# Los crates de gosub-engine se declaran entre sí con `registry = "gosub"`. Cargo tiene que
-# conocer ese registro para poder leer sus manifiestos, aunque las dependencias se resuelvan
-# por git. Esta configuración no se hereda de una dependencia, así que va aquí.
+# The gosub-engine crates refer to each other with `registry = "gosub"`. Cargo has to know that
+# registry to read their manifests, even though the dependencies are resolved through git. This
+# configuration is not inherited from a dependency, so it goes here.
 [registries]
 gosub = { index = "sparse+https://registry.gosub.io/" }

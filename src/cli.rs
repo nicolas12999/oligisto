@@ -1,22 +1,24 @@
-//! Argumentos de la línea de órdenes.
+//! Command line arguments.
 
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Óxido, un navegador web sobre el motor Gosub
+Oligisto, un navegador web sobre el motor Gosub
 
-Uso: oxido [OPCIONES] [URL]...
+Uso: oligisto [OPCIONES] [URL]...
 
 Opciones:
-  --perfil <DIR>   Carpeta del perfil (cookies, historial, marcadores)
-  -h, --help       Muestra esta ayuda
-  -V, --version    Muestra la versión
+  --incognito       Abre una ventana de incógnito
+  --profile <DIR>   Carpeta del perfil (ajustes, marcadores, historial, cookies)
+  -h, --help        Muestra esta ayuda
+  -V, --version     Muestra la versión
 
 Sin URL se abre la página de inicio.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub profile: Option<PathBuf>,
+    pub incognito: bool,
     pub urls: Vec<String>,
 }
 
@@ -34,8 +36,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
-            "--perfil" => {
-                let dir = args.next().ok_or("--perfil necesita una carpeta")?;
+            "--incognito" => out.incognito = true,
+            "--profile" => {
+                let dir = args.next().ok_or("--profile necesita una carpeta")?;
                 out.profile = Some(PathBuf::from(dir));
             }
             _ if arg.starts_with('-') => return Err(format!("opción desconocida: {arg}")),
@@ -56,9 +59,10 @@ mod tests {
     #[test]
     fn urls_and_profile() {
         assert_eq!(
-            run(&["--perfil", "/tmp/p", "gosub.io", "example.com"]),
+            run(&["--profile", "/tmp/p", "--incognito", "gosub.io", "example.com"]),
             Ok(Command::Run(Args {
                 profile: Some("/tmp/p".into()),
+                incognito: true,
                 urls: vec!["gosub.io".into(), "example.com".into()],
             }))
         );
@@ -66,7 +70,7 @@ mod tests {
 
     #[test]
     fn bad_options_are_errors() {
-        assert!(run(&["--perfil"]).is_err());
+        assert!(run(&["--profile"]).is_err());
         assert!(run(&["--nada"]).is_err());
     }
 

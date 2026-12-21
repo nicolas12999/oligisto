@@ -1,118 +1,66 @@
-//! La ventana: pestañas, barra de herramientas, marcadores, descargas y la página.
+//! What is drawn on every frame: the page, and what goes over it.
 
-use super::{Browser, Focus};
-use crate::address::{self, HOME};
-use crate::downloads::{format_size, State};
+use super::omnibox::Target;
+use super::theme::{self, icon_button, icons};
+use super::{sidebar, Browser};
+use crate::downloads::{format_size, Download, State};
 use crate::keys;
 use crate::tab::ErrorPage;
 use eframe::egui::{
-    self, vec2, Align, Align2, Color32, Id, Key, Layout, Modifiers, PointerButton, Rect, RichText, Sense,
+    self, epaint::RectShape, pos2, vec2, Align, Align2, Color32, Id, Layout, PointerButton, Pos2, Rect, RichText,
+    Sense, Vec2,
 };
 use egui::emath::GuiRounding as _;
-use egui::text::CCursorRange;
 use gosub_engine::events::{CursorShape, DownloadId, MouseButton, TabCommand};
-use gosub_engine::places::Places as _;
 
-/// Píxeles CSS por muesca de la rueda, los mismos que usan los ejemplos del motor.
+/// CSS pixels per wheel notch, the same as in the engine's examples.
 const WHEEL_NOTCH: f32 = 134.0;
 
-const MAX_SUGGESTIONS: usize = 8;
+pub const PAGE_RADIUS: f32 = 10.0;
 
-/// Lo que se ha pedido al dibujar. Se hace al final: a media interfaz las pestañas están
-/// prestadas.
-enum Action {
+/// What was asked for while drawing. It is done at the end: halfway through, the tabs are borrowed.
+pub enum Action {
     Activate(usize),
     Close(usize),
     Revive(usize),
     NewTab,
     ReopenTab,
     OpenInBackground(String),
-    Go(String),
+    Go(String, Target),
     ToggleBookmark,
     RemoveBookmark(String),
-    ClearHistory,
+    NewPrivateWindow,
+    ToggleHistory,
+    ToggleSettings,
     AcceptDownload(DownloadId),
     CancelDownload(DownloadId),
     DismissDownload(DownloadId),
 }
 
-/// Las sugerencias de la barra de direcciones.
-#[derive(Default)]
-pub struct Suggestions {
-    /// La barra tiene el foco, así que su texto es del usuario.
-    pub editing: bool,
-    items: Vec<Suggestion>,
-    selected: Option<usize>,
-    /// Seleccionar todo el texto en cuanto se suelte el ratón.
-    select_all: bool,
-    popup: Option<Rect>,
-}
-
-struct Suggestion {
-    url: String,
-    title: String,
-}
-
-impl Suggestions {
-    pub fn close(&mut self) {
-        self.items.clear();
-        self.selected = None;
-        self.popup = None;
-    }
-
-    fn select_next(&mut self, down: bool) {
-        let last = self.items.len().saturating_sub(1);
-        self.selected = match (self.selected, down) {
-            (None, true) => Some(0),
-            (None, false) => Some(last),
-            // Pasado el primero o el último se vuelve a lo escrito.
-            (Some(i), true) if i < last => Some(i + 1),
-            (Some(i), false) if i > 0 => Some(i - 1),
-            _ => None,
-        };
-    }
-}
-
-fn accent(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(0xE0, 0x7A, 0x48)
-    } else {
-        Color32::from_rgb(0xB7, 0x41, 0x0E)
-    }
-}
-
 impl Browser {
     pub(super) fn draw(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let mut actions = Vec::new();
-        let bar = egui::Frame::side_top_panel(ui.style());
-
-        egui::Panel::top("tabs")
-            .frame(bar.inner_margin(egui::Margin {
-                left: 6,
-                right: 6,
-                top: 5,
-                bottom: 0,
-            }))
-            .show_separator_line(false)
-            .show(ui, |ui| self.tab_strip(ui, &mut actions));
-        egui::Panel::top("toolbar")
-            .frame(bar.inner_margin(egui::Margin::symmetric(6, 5)))
-            .show(ui, |ui| self.toolbar(ui, &mut actions));
-        if !self.bookmarks.is_empty() {
-            egui::Panel::top("bookmarks")
-                .frame(bar.inner_margin(egui::Margin::symmetric(6, 3)))
-                .show(ui, |ui| self.bookmarks_bar(ui, &mut actions));
-        }
-        if !self.downloads.list.is_empty() {
-            egui::Panel::bottom("downloads")
-                .frame(bar.inner_margin(egui::Margin::symmetric(8, 5)))
-                .show(ui, |ui| self.downloads_bar(ui, &mut actions));
-        }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.page(ui, frame, &mut actions));
-
         let ctx = ui.ctx().clone();
+        let window = ui.max_rect();
+        self.window_frame(ui, window);
+        self.sidebar(ui, window, &mut actions);
+
+        let left = if self.sidebar.pinned {
+            sidebar::WIDTH
+        } else {
+            sidebar::GAP
+        };
+        let page = Rect::from_min_max(
+            window.min + vec2(left, sidebar::GAP),
+            window.max - Vec2::splat(sidebar::GAP),
+        )
+        .round_to_pixels(ctx.pixels_per_point());
+        self.page(ui, page, frame, &mut actions);
+        self.overlays(&ctx, page);
+        self.download_cards(&ctx, page, &mut actions);
+        self.draw_omnibox(&ctx, page, &mut actions);
+        self.draw_panel(&ctx, page, &mut actions);
+
         for action in actions {
             self.apply(action, &ctx, frame);
         }
@@ -123,18 +71,21 @@ impl Browser {
             Action::Activate(index) => self.activate(index),
             Action::Close(index) => self.close_tab(index, ctx, frame),
             Action::Revive(index) => self.revive(index, frame),
-            Action::NewTab => self.new_tab(),
+            Action::NewTab => self.open_omnibox(Target::NewTab),
             Action::ReopenTab => self.reopen_tab(),
-            Action::OpenInBackground(url) => self.open_tab(url, false),
-            Action::Go(input) => self.go(&input),
-            Action::ToggleBookmark => self.toggle_bookmark(),
-            Action::RemoveBookmark(url) => self.remove_bookmark(&url),
-            Action::ClearHistory => {
-                self.engine.history().clear_history();
-                self.notify("Historial borrado");
+            Action::OpenInBackground(url) => {
+                self.open_tab(url, false);
+                // Otherwise, with the sidebar hidden, it would look as if nothing had happened.
+                self.sidebar.peek(ctx);
             }
+            Action::Go(input, target) => self.go(&input, target),
+            Action::ToggleBookmark => self.toggle_bookmark(ctx),
+            Action::RemoveBookmark(url) => self.remove_bookmark(&url, ctx),
+            Action::NewPrivateWindow => self.new_private_window(),
+            Action::ToggleHistory => self.toggle_history(),
+            Action::ToggleSettings => self.toggle_settings(),
             Action::AcceptDownload(id) => {
-                let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) else {
+                let Some(dir) = self.settings.downloads() else {
                     return self.notify("No se encuentra la carpeta de descargas");
                 };
                 if let Some(command) = self.downloads.accept(id, &dir) {
@@ -146,7 +97,7 @@ impl Browser {
         }
     }
 
-    /// Una descarga pertenece a la pestaña que la empezó, que puede no ser la actual.
+    /// A download belongs to the tab that started it, which may not be the current one.
     fn send_to_download_tab(&mut self, id: DownloadId, command: TabCommand) {
         let tab = self.downloads.list.iter().find(|d| d.id == id).map(|d| d.tab);
         if let Some(index) = tab.and_then(|tab| self.index_of(tab)) {
@@ -154,419 +105,18 @@ impl Browser {
         }
     }
 
-    // ── Pestañas ────────────────────────────────────────────────────────────
+    // ── The page ────────────────────────────────────────────────────────────
 
-    fn tab_strip(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        const HEIGHT: f32 = 28.0;
-        let gap = 2.0;
-        let new_tab_width = 30.0;
-        let width = ((ui.available_width() - new_tab_width) / self.tabs.len() as f32 - gap).clamp(80.0, 220.0);
-
-        egui::ScrollArea::horizontal()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for index in 0..self.tabs.len() {
-                        self.tab_button(ui, index, vec2(width, HEIGHT), actions);
-                    }
-                    let button = egui::Button::new("➕").frame(false);
-                    if ui
-                        .add_sized([new_tab_width, HEIGHT], button)
-                        .on_hover_text("Nueva pestaña (Ctrl+T)")
-                        .clicked()
-                    {
-                        actions.push(Action::NewTab);
-                    }
-                });
-            });
-    }
-
-    fn tab_button(&self, ui: &mut egui::Ui, index: usize, size: egui::Vec2, actions: &mut Vec<Action>) {
-        let tab = &self.tabs[index];
-        let active = index == self.active;
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, tab.label()));
-
-        let visuals = ui.visuals();
-        let fill = if active {
-            visuals.extreme_bg_color
-        } else if response.hovered() {
-            visuals.widgets.hovered.weak_bg_fill
-        } else {
-            visuals.faint_bg_color
-        };
-        let radius = egui::CornerRadius {
-            nw: 6,
-            ne: 6,
-            sw: 0,
-            se: 0,
-        };
-        ui.painter().rect_filled(rect, radius, fill);
-        if active {
-            let line = Rect::from_min_size(rect.min + vec2(6.0, 0.0), vec2(rect.width() - 12.0, 2.0));
-            ui.painter().rect_filled(line, 1.0, accent(ui));
-        }
-
-        let inner = rect.shrink2(vec2(8.0, 4.0));
-        let close = Rect::from_center_size(inner.right_center() - vec2(7.0, 0.0), vec2(18.0, 18.0));
-        let mut content = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(inner.with_max_x(close.left() - 4.0))
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        content.spacing_mut().item_spacing.x = 6.0;
-        if tab.loading {
-            content.add(egui::Spinner::new().size(14.0));
-        } else if let Some(icon) = &tab.favicon {
-            content.image((icon.id(), vec2(16.0, 16.0)));
-        }
-        let text = RichText::new(tab.label());
-        let text = if active { text } else { text.weak() };
-        content.add(
-            egui::Label::new(text)
-                .truncate()
-                .selectable(false)
-                .sense(Sense::hover()),
-        );
-
-        let closing = ui
-            .put(
-                close,
-                egui::Button::new(RichText::new("×").size(15.0))
-                    .frame(false)
-                    .min_size(close.size()),
-            )
-            .on_hover_text("Cerrar (Ctrl+W)")
-            .clicked();
-        if closing || response.middle_clicked() {
-            actions.push(Action::Close(index));
-        } else if response.clicked() {
-            actions.push(Action::Activate(index));
-        }
-        if active {
-            // Que se vea la pestaña actual cuando no caben todas.
-            if self.focus.is_some() {
-                ui.scroll_to_rect(rect, None);
-            }
-        }
-        response.on_hover_text(tab.label());
-    }
-
-    // ── Barra de herramientas ───────────────────────────────────────────────
-
-    fn toolbar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        ui.horizontal(|ui| {
-            let button = |ui: &mut egui::Ui, icon: &str, enabled: bool, hint: &str| {
-                let button = egui::Button::new(RichText::new(icon).size(16.0))
-                    .frame_when_inactive(false)
-                    .min_size(vec2(28.0, 26.0));
-                ui.add_enabled(enabled, button).on_hover_text(hint).clicked()
-            };
-            let bookmarked = self.is_bookmarked(&self.tabs[self.active].url);
-            let tab = &mut self.tabs[self.active];
-
-            if button(ui, "⬅", tab.can_go_back, "Atrás (Alt+←)") {
-                tab.send(TabCommand::GoBack);
-            }
-            if button(ui, "➡", tab.can_go_forward, "Adelante (Alt+→)") {
-                tab.send(TabCommand::GoForward { entry: None });
-            }
-            if tab.loading {
-                if button(ui, "✖", true, "Detener (Esc)") {
-                    tab.send(TabCommand::CancelNavigation);
-                }
-            } else if button(ui, "⟲", true, "Recargar (Ctrl+R)") {
-                tab.reload(false);
-            }
-            if button(ui, "🏠", true, "Inicio (Alt+Inicio)") {
-                tab.navigate(HOME.to_string());
-            }
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                self.menu(ui, actions);
-                let (star, hint) = if bookmarked {
-                    ("★", "Quitar de marcadores (Ctrl+D)")
-                } else {
-                    ("☆", "Añadir a marcadores (Ctrl+D)")
-                };
-                if button(ui, star, true, hint) {
-                    actions.push(Action::ToggleBookmark);
-                }
-                if address::is_insecure(&self.tabs[self.active].url) {
-                    ui.label(RichText::new("No seguro").small().color(ui.visuals().warn_fg_color))
-                        .on_hover_text("La conexión con este sitio no está cifrada");
-                }
-                self.address_bar(ui, actions);
-            });
-        });
-    }
-
-    fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        ui.menu_button(RichText::new("☰").size(16.0), |ui| {
-            ui.set_min_width(230.0);
-            if ui
-                .add(egui::Button::new("Nueva pestaña").shortcut_text("Ctrl+T"))
-                .clicked()
-            {
-                actions.push(Action::NewTab);
-            }
-            let reopen = egui::Button::new("Reabrir pestaña cerrada").shortcut_text("Ctrl+Mayús+T");
-            if ui.add_enabled(!self.closed.is_empty(), reopen).clicked() {
-                actions.push(Action::ReopenTab);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                let tab = &mut self.tabs[self.active];
-                ui.label("Zoom");
-                if ui.button("−").clicked() {
-                    tab.zoom_step(false);
-                }
-                if ui
-                    .button(format!("{:.0} %", tab.zoom * 100.0))
-                    .on_hover_text("Restablecer (Ctrl+0)")
-                    .clicked()
-                {
-                    tab.zoom = 1.0;
-                }
-                if ui.button("+").clicked() {
-                    tab.zoom_step(true);
-                }
-            });
-            ui.separator();
-            if ui.button("Borrar el historial").clicked() {
-                actions.push(Action::ClearHistory);
-            }
-        });
-    }
-
-    fn address_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let id = Id::new("address");
+    fn page(&mut self, ui: &mut egui::Ui, rect: Rect, frame: &eframe::Frame, actions: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
-        if self.focus == Some(Focus::Address) {
-            self.focus = None;
-            ctx.memory_mut(|m| m.request_focus(id));
-        }
-        let had_focus = ctx.memory(|m| m.has_focus(id));
-        if had_focus && !self.suggestions.items.is_empty() {
-            // Antes que el campo de texto, que usa las mismas teclas para mover el cursor.
-            let press = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
-            if press(Key::ArrowDown) {
-                self.suggestions.select_next(true);
-            }
-            if press(Key::ArrowUp) {
-                self.suggestions.select_next(false);
-            }
-        }
-
-        let tab = &mut self.tabs[self.active];
-        let output = egui::TextEdit::singleline(&mut tab.address)
-            .id(id)
-            .hint_text("Busca o escribe una dirección")
-            .margin(egui::Margin::symmetric(8, 5))
-            .desired_width(ui.available_width())
-            .show(ui);
-        let response = output.response.response.clone();
-
-        if response.gained_focus() {
-            self.suggestions.select_all = true;
-        }
-        if self.suggestions.select_all && response.has_focus() && !ctx.input(|i| i.pointer.any_down()) {
-            self.suggestions.select_all = false;
-            // Si se ha arrastrado para elegir un trozo, se respeta.
-            if output.cursor_range.is_none_or(|range| range.is_empty()) {
-                let mut state = output.state;
-                state
-                    .cursor
-                    .set_char_range(Some(CCursorRange::select_all(&output.galley)));
-                state.store(&ctx, id);
-            }
-        }
-
-        if response.changed() {
-            self.update_suggestions();
-        }
-        let (enter, escape) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-        if response.lost_focus() && enter {
-            let chosen = self.suggestions.selected.and_then(|i| self.suggestions.items.get(i));
-            let input = chosen.map_or_else(|| self.tabs[self.active].address.clone(), |s| s.url.clone());
-            actions.push(Action::Go(input));
-        } else if response.lost_focus() && escape {
-            let tab = &mut self.tabs[self.active];
-            tab.address = address::display(&tab.url).to_string();
-            self.suggestions.close();
-            self.focus = Some(Focus::Page);
-        } else if !response.has_focus() {
-            // Al pulsar una sugerencia la barra pierde el foco antes de que llegue el clic.
-            let on_popup = ctx
-                .input(|i| i.pointer.interact_pos())
-                .is_some_and(|pos| self.suggestions.popup.is_some_and(|popup| popup.contains(pos)));
-            if !on_popup {
-                self.suggestions.close();
-            }
-        }
-        self.suggestions.editing = response.has_focus() || !self.suggestions.items.is_empty();
-
-        if !self.suggestions.items.is_empty() {
-            self.suggestions_popup(&ctx, response.rect, actions);
-        }
-    }
-
-    fn update_suggestions(&mut self) {
-        self.suggestions.close();
-        let query = self.tabs[self.active].address.trim().to_string();
-        if query.is_empty() {
-            return;
-        }
-        let lower = query.to_lowercase();
-        let history = self.engine.history();
-        let bookmarks = self
-            .bookmarks
-            .iter()
-            .filter(|b| b.url.to_lowercase().contains(&lower) || b.title.to_lowercase().contains(&lower))
-            .map(|b| (b.url.clone(), b.title.clone()));
-        let visited = history
-            .query_visited(&query, MAX_SUGGESTIONS)
-            .into_iter()
-            .map(|v| (v.url, v.title));
-        for (url, title) in bookmarks.chain(visited) {
-            if self.suggestions.items.len() == MAX_SUGGESTIONS {
-                break;
-            }
-            if !self.suggestions.items.iter().any(|s| s.url == url) {
-                self.suggestions.items.push(Suggestion { url, title });
-            }
-        }
-    }
-
-    fn suggestions_popup(&mut self, ctx: &egui::Context, anchor: Rect, actions: &mut Vec<Action>) {
-        let area = egui::Area::new(Id::new("suggestions"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(anchor.left_bottom() + vec2(0.0, 2.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(anchor.width() - 14.0);
-                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                        for (index, item) in self.suggestions.items.iter().enumerate() {
-                            let mut text = egui::text::LayoutJob::default();
-                            let font = egui::TextStyle::Body.resolve(ui.style());
-                            if !item.title.trim().is_empty() {
-                                let color = ui.visuals().text_color();
-                                text.append(&item.title, 0.0, egui::TextFormat::simple(font.clone(), color));
-                                text.append("   ", 0.0, egui::TextFormat::default());
-                            }
-                            text.append(
-                                &item.url,
-                                0.0,
-                                egui::TextFormat::simple(font, ui.visuals().weak_text_color()),
-                            );
-                            let button = egui::Button::selectable(self.suggestions.selected == Some(index), text)
-                                .truncate()
-                                .min_size(vec2(0.0, 24.0));
-                            if ui.add(button).clicked() {
-                                actions.push(Action::Go(item.url.clone()));
-                            }
-                        }
-                    });
-                });
-            });
-        self.suggestions.popup = Some(area.response.rect);
-    }
-
-    // ── Marcadores y descargas ──────────────────────────────────────────────
-
-    fn bookmarks_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        egui::ScrollArea::horizontal()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for bookmark in &self.bookmarks {
-                        let title = shorten(&bookmark.title, 28);
-                        let response = ui
-                            .add(egui::Button::new(title).frame_when_inactive(false))
-                            .on_hover_text(&bookmark.url);
-                        if response.clicked() {
-                            actions.push(Action::Go(bookmark.url.clone()));
-                        }
-                        if response.middle_clicked() {
-                            actions.push(Action::OpenInBackground(bookmark.url.clone()));
-                        }
-                        response.context_menu(|ui| {
-                            if ui.button("Abrir en una pestaña nueva").clicked() {
-                                actions.push(Action::OpenInBackground(bookmark.url.clone()));
-                            }
-                            if ui.button("Eliminar").clicked() {
-                                actions.push(Action::RemoveBookmark(bookmark.url.clone()));
-                            }
-                        });
-                    }
-                });
-            });
-    }
-
-    fn downloads_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        for download in &self.downloads.list {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&download.name).strong());
-                let total = download.total.map(format_size);
-                match &download.state {
-                    State::Offered { .. } => {
-                        let size = total.map(|t| format!(" ({t})")).unwrap_or_default();
-                        ui.label(format!("desde {}{size}", download.host));
-                        if ui.button("Guardar").clicked() {
-                            actions.push(Action::AcceptDownload(download.id));
-                        }
-                        if ui.button("Descartar").clicked() {
-                            actions.push(Action::DismissDownload(download.id));
-                        }
-                    }
-                    State::Running { received } => {
-                        match download.total.filter(|t| *t > 0) {
-                            Some(total) => {
-                                let done = *received as f32 / total as f32;
-                                ui.add(egui::ProgressBar::new(done).desired_width(180.0).show_percentage());
-                            }
-                            None => {
-                                ui.spinner();
-                            }
-                        }
-                        ui.label(format!(
-                            "{}{}",
-                            format_size(*received),
-                            total.map(|t| format!(" de {t}")).unwrap_or_default()
-                        ));
-                        if ui.button("Cancelar").clicked() {
-                            actions.push(Action::CancelDownload(download.id));
-                        }
-                    }
-                    State::Done { path } => {
-                        ui.label(format!("Guardado en {}", path.display()));
-                        if ui.button("Cerrar").clicked() {
-                            actions.push(Action::DismissDownload(download.id));
-                        }
-                    }
-                    State::Failed { error } => {
-                        ui.colored_label(ui.visuals().error_fg_color, format!("Ha fallado: {error}"));
-                        if ui.button("Cerrar").clicked() {
-                            actions.push(Action::DismissDownload(download.id));
-                        }
-                    }
-                }
-            });
-        }
-    }
-
-    // ── La página ───────────────────────────────────────────────────────────
-
-    fn page(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, actions: &mut Vec<Action>) {
-        let ctx = ui.ctx().clone();
-        let rect = ui.available_rect_before_wrap().round_to_pixels(ctx.pixels_per_point());
+        let palette = theme::of(ui);
         self.page_size = rect.size();
         let active = self.active;
         let tab = &mut self.tabs[active];
 
         if let Some(error) = &tab.crashed {
+            ui.painter().rect_filled(rect, PAGE_RADIUS, palette.page);
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             ui.vertical_centered(|ui| {
                 ui.add_space(rect.height() / 3.0);
                 ui.heading("Esta pestaña ha dejado de funcionar");
@@ -581,30 +131,43 @@ impl Browser {
 
         tab.set_geometry(rect.size(), ctx.pixels_per_point());
         let response = ui.interact(rect, Id::new("page").with(tab.id()), Sense::click_and_drag());
-        ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
-        if let Some((texture, [width, height])) = tab.texture(&self.engine, frame) {
-            // A su tamaño, no al del hueco: mientras se cambia el de la ventana la textura va
-            // un poco por detrás, y estirarla la deformaría.
+        let texture = tab.texture(&self.engine, frame).map(|(texture, [width, height])| {
+            // At its own size and not that of its place: while the window is being resized the
+            // texture lags a little behind, and stretching it would distort it.
             let size = vec2(width as f32, height as f32) / ctx.pixels_per_point();
-            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter()
-                .with_clip_rect(rect)
-                .image(texture, Rect::from_min_size(rect.min, size), uv, Color32::WHITE);
+            (texture, size)
+        });
+        // Only where the texture does not reach: under it, it would show at the corners.
+        if texture.is_none_or(|(_, size)| size.x < rect.width() || size.y < rect.height()) {
+            ui.painter().rect_filled(rect, PAGE_RADIUS, palette.page);
         }
+        if let Some((texture, size)) = texture {
+            let visible = Rect::from_min_size(rect.min, size.min(rect.size()));
+            let uv = Rect::from_min_max(Pos2::ZERO, (visible.size() / size).to_pos2());
+            ui.painter()
+                .add(RectShape::filled(visible, PAGE_RADIUS, Color32::WHITE).with_texture(texture, uv));
+        }
+        let loading = tab.loading;
+        loading_bar(ui, rect, Id::new("loading").with(tab.id()), loading);
 
-        if self.focus == Some(Focus::Page) {
-            self.focus = None;
+        if std::mem::take(&mut self.focus_page) {
             response.request_focus();
         }
         self.page_pointer(&ctx, rect, &response, actions);
-        self.page_keyboard(&ctx, &response);
+        // The address bar is drawn later, but what is typed already belongs to it.
+        if self.omnibox.is_none() && self.panel.is_none() {
+            self.page_keyboard(&ctx, &response);
+        }
         self.page_menu(&response, actions);
-        self.overlays(&ctx, rect);
+        if self.panel.is_some() {
+            ui.painter()
+                .rect_filled(rect, PAGE_RADIUS, Color32::from_black_alpha(90));
+        }
     }
 
     fn page_pointer(&mut self, ctx: &egui::Context, rect: Rect, response: &egui::Response, actions: &mut Vec<Action>) {
         let tab = &mut self.tabs[self.active];
-        // `contains_pointer` descarta lo que tapa un menú o las sugerencias.
+        // `contains_pointer` leaves out what a menu or the suggestions cover.
         let over = response.contains_pointer();
         let zoom = tab.zoom;
         let position = ctx
@@ -676,8 +239,8 @@ impl Browser {
                     }
                     let (delta, precise) = wheel_delta(unit, delta, rect.height());
                     let delta = if modifiers.shift { vec2(delta.y, delta.x) } else { delta };
-                    // El motor suaviza el desplazamiento de la rueda; el de un panel táctil ya
-                    // viene suavizado, y por eso no se usa el que ofrece egui.
+                    // The engine smooths wheel scrolling; that of a touchpad comes smoothed
+                    // already, which is why egui's own is not used.
                     tab.send(TabCommand::MouseScroll {
                         delta_x: -delta.x / zoom,
                         delta_y: -delta.y / zoom,
@@ -692,7 +255,7 @@ impl Browser {
         if !response.has_focus() {
             return;
         }
-        // Sin esto egui usaría el tabulador y las flechas para pasar el foco a sus botones.
+        // Without this egui would use Tab and the arrows to move the focus around its buttons.
         let all = egui::EventFilter {
             tab: true,
             horizontal_arrows: true,
@@ -748,19 +311,21 @@ impl Browser {
         });
     }
 
-    /// La dirección del enlace bajo el ratón y los avisos, sobre la página.
-    fn overlays(&self, ctx: &egui::Context, rect: Rect) {
+    /// The address of the link under the mouse and the notices, over the page.
+    fn overlays(&self, ctx: &egui::Context, page: Rect) {
         let label = |id: &str, align: Align2, text: &str| {
             egui::Area::new(Id::new(id))
-                .order(egui::Order::Foreground)
+                .order(egui::Order::Middle)
                 .interactable(false)
                 .pivot(align)
-                .fixed_pos(align.pos_in_rect(&rect.shrink(4.0)))
+                .fixed_pos(align.pos_in_rect(&page.shrink(8.0)))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
-                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(10, 5))
                         .show(ui, |ui| {
-                            // `truncate` no sirve en un `Area`, que se encoge hasta dejar tres letras.
+                            // `truncate` is no use in an `Area`, which shrinks until three letters
+                            // are left.
                             let text = RichText::new(shorten(text, 110)).small();
                             ui.add(egui::Label::new(text).extend());
                         });
@@ -774,21 +339,161 @@ impl Browser {
             label("notice", Align2::CENTER_BOTTOM, notice);
         }
     }
+
+    // ── Descargas ───────────────────────────────────────────────────────────
+
+    /// A card for each download, stacked in the corner of the page.
+    fn download_cards(&self, ctx: &egui::Context, page: Rect, actions: &mut Vec<Action>) {
+        if self.downloads.list.is_empty() {
+            return;
+        }
+        const WIDTH: f32 = 320.0;
+        const MAX_CARDS: usize = 5;
+        egui::Area::new(Id::new("downloads"))
+            .order(egui::Order::Middle)
+            .movable(false)
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(page.shrink(12.0).max)
+            .show(ctx, |ui| {
+                ui.set_width(WIDTH);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let list = &self.downloads.list;
+                if let Some(more @ 1..) = list.len().checked_sub(MAX_CARDS) {
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .show(ui, |ui| ui.small(format!("Y {more} más")));
+                }
+                for download in list.iter().take(MAX_CARDS) {
+                    egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
+                        ui.set_width(WIDTH - 26.0);
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        download_card(ui, download, actions);
+                    });
+                }
+            });
+    }
 }
 
-fn shorten(text: &str, max: usize) -> String {
+fn download_card(ui: &mut egui::Ui, download: &Download, actions: &mut Vec<Action>) {
+    let palette = theme::of(ui);
+    let id = download.id;
+    let finished = matches!(download.state, State::Done { .. } | State::Failed { .. });
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if finished && icon_button(ui, icons::X, "Cerrar", true).clicked() {
+                actions.push(Action::DismissDownload(id));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(&download.name).truncate())
+                    .on_hover_text(&download.name);
+            });
+        });
+    });
+
+    let small = |text: String| egui::Label::new(RichText::new(text).small().color(palette.weak));
+    let total = download.total.map(format_size);
+    match &download.state {
+        State::Offered { .. } => {
+            let size = total.map(|t| format!(" · {t}")).unwrap_or_default();
+            ui.add(small(format!("{}{size}", download.host)).truncate());
+            ui.horizontal(|ui| {
+                let save = RichText::new("Guardar").color(palette.popup);
+                if ui.add(egui::Button::new(save).fill(palette.accent)).clicked() {
+                    actions.push(Action::AcceptDownload(id));
+                }
+                if ui.button("Descartar").clicked() {
+                    actions.push(Action::DismissDownload(id));
+                }
+            });
+        }
+        State::Running { received } => {
+            let bar = download
+                .total
+                .filter(|t| *t > 0)
+                .map(|total| egui::ProgressBar::new(*received as f32 / total as f32));
+            // Without knowing the size, all it can show is that it moves on.
+            let bar = bar.unwrap_or_else(|| egui::ProgressBar::new(1.0).animate(true));
+            ui.add(bar.desired_height(4.0).fill(palette.accent));
+            ui.horizontal(|ui| {
+                let total = total.map(|t| format!(" de {t}")).unwrap_or_default();
+                ui.add(small(format!("{}{total}", format_size(*received))));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Cancelar").clicked() {
+                        actions.push(Action::CancelDownload(id));
+                    }
+                });
+            });
+        }
+        State::Done { path } => {
+            let folder = path.parent().unwrap_or(path).display();
+            ui.add(small(format!("Guardado en {folder}")).truncate())
+                .on_hover_text(path.display().to_string());
+        }
+        State::Failed { error } => {
+            let text = RichText::new(format!("Ha fallado: {error}")).small();
+            ui.colored_label(ui.visuals().error_fg_color, text);
+        }
+    }
+}
+
+/// A stroke that runs along the top edge while loading: with the sidebar hidden, nothing else
+/// tells.
+fn loading_bar(ui: &egui::Ui, page: Rect, id: Id, loading: bool) {
+    // It fades in, so it does not get to show on a quick load.
+    let opacity = ui.ctx().animate_bool_with_time(id, loading, 0.35);
+    if opacity == 0.0 {
+        return;
+    }
+    let track = page.x_range().shrink(PAGE_RADIUS);
+    let phase = (ui.input(|i| i.time) / 1.3).fract() as f32;
+    let length = track.span() * 0.28;
+    let start = egui::lerp(track.min - length..=track.max, phase);
+    let bar = Rect::from_min_max(
+        pos2(start.max(track.min), page.top() + 1.0),
+        pos2((start + length).min(track.max), page.top() + 3.0),
+    );
+    let color = theme::of(ui).accent.gamma_multiply(opacity);
+    ui.painter().rect_filled(bar, 1.0, color);
+    ui.ctx().request_repaint();
+}
+
+/// The title of a page and its address, on one line that is cut where it does not fit.
+pub fn link_text(ui: &mut egui::Ui, rect: Rect, title: &str, url: &str) {
+    let palette = theme::of(ui);
+    let mut text = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    if !title.trim().is_empty() {
+        text.append(title, 0.0, egui::TextFormat::simple(font.clone(), palette.text));
+        text.append("   ", 0.0, egui::TextFormat::default());
+    }
+    text.append(url, 0.0, egui::TextFormat::simple(font, palette.weak));
+    ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(url)
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    )
+    .add(
+        egui::Label::new(text)
+            .truncate()
+            .selectable(false)
+            .sense(Sense::hover()),
+    );
+}
+
+pub fn shorten(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_string(),
     }
 }
 
-/// El desplazamiento en puntos, y si viene de un dispositivo que ya da píxeles exactos.
+/// The distance in points, and whether it comes from a device that already gives exact pixels.
 fn wheel_delta(unit: egui::MouseWheelUnit, delta: egui::Vec2, page: f32) -> (egui::Vec2, bool) {
     match unit {
         egui::MouseWheelUnit::Line => (delta * WHEEL_NOTCH, false),
         egui::MouseWheelUnit::Page => (delta * page, false),
-        // macOS da las muescas de la rueda en puntos enteros, y el panel táctil con decimales.
+        // macOS reports wheel notches in whole points, and the touchpad with decimals.
         egui::MouseWheelUnit::Point if cfg!(target_os = "macos") && delta == delta.round() => {
             (delta * WHEEL_NOTCH, false)
         }
@@ -804,29 +509,6 @@ mod tests {
     fn long_texts_are_cut_on_a_char() {
         assert_eq!(shorten("óxido", 5), "óxido");
         assert_eq!(shorten("óxidos", 5), "óxido…");
-    }
-
-    #[test]
-    fn suggestions_wrap_through_the_typed_text() {
-        let item = |n: u8| Suggestion {
-            url: n.to_string(),
-            title: String::new(),
-        };
-        let mut s = Suggestions {
-            items: vec![item(0), item(1)],
-            ..Default::default()
-        };
-        let down: Vec<_> = (0..4)
-            .map(|_| {
-                s.select_next(true);
-                s.selected
-            })
-            .collect();
-        assert_eq!(down, [Some(0), Some(1), None, Some(0)]);
-        s.select_next(false);
-        assert_eq!(s.selected, None);
-        s.select_next(false);
-        assert_eq!(s.selected, Some(1));
     }
 
     #[test]

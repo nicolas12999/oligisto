@@ -1,28 +1,29 @@
 [package]
-name = "oxido-browser"
+name = "oligisto"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.92"
-description = "Un navegador web de escritorio construido sobre el motor Gosub"
-repository = "https://github.com/nicolas12999/oxido-browser"
+description = "A desktop web browser built on the Gosub engine"
+repository = "https://github.com/nicolas12999/oligisto"
 readme = "README.md"
 keywords = ["browser", "gosub", "egui", "web"]
 publish = false
 
 [[bin]]
-name = "oxido"
+name = "oligisto"
 path = "src/main.rs"
 
 [dependencies]
-# El motor no publica versiones: se fija a un commit para que la compilación sea reproducible.
-# Para actualizarlo hay que cambiar el `rev` de las tres líneas a la vez.
+# The engine has no releases, so it is pinned to a commit to keep builds reproducible.
+# To update it, change the `rev` on all three lines at once.
 gosub_engine = { git = "https://github.com/gosub-io/gosub-engine.git", rev = "75b6fbed617f89d0c4e96245ba2a2fc965ddc502", features = ["sqlite_places"] }
 gosub_render_pipeline = { git = "https://github.com/gosub-io/gosub-engine.git", rev = "75b6fbed617f89d0c4e96245ba2a2fc965ddc502" }
 gosub_renderer_vello = { git = "https://github.com/gosub-io/gosub-engine.git", rev = "75b6fbed617f89d0c4e96245ba2a2fc965ddc502" }
 
-# Las versiones de eframe/egui y vello tienen que coincidir con las del motor: comparten los
-# tipos de wgpu.
+# eframe/egui and vello must stay on the versions the engine uses: they share wgpu types.
 eframe = { version = "0.35.0", features = ["wgpu"] }
+# Interface icons. Each version goes with one of egui.
+egui-phosphor = "0.13.0"
 vello = "0.8.0"
 
 anyhow = "1.0"
@@ -30,13 +31,21 @@ dirs = "6.0"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 log = "0.4"
 parking_lot = "0.12"
+# The same version as the engine, which bundles SQLite: only one copy can be linked.
+rusqlite = "0.43"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 simple_logger = "5.2"
 tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2.5"
 uuid = "1.22"
 
-# El motor parchea vello a este commit. Los `[patch]` solo cuentan en la raíz del workspace, así
-# que hay que repetirlos aquí o no compila.
+# To ask the desktop whether it uses a dark theme.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
+# The engine patches vello to this commit. `[patch]` only counts at the workspace root, so it has
+# to be repeated here or nothing compiles.
 [patch.crates-io]
 vello = { git = "https://github.com/linebender/vello", rev = "1b24e77ba4e01d12f5db86a9b1b5f2cf828a6a33" }
 vello_encoding = { git = "https://github.com/linebender/vello", rev = "1b24e77ba4e01d12f5db86a9b1b5f2cf828a6a33" }
@@ -46,7 +55,7 @@ opt-level = 1
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
-# Las dependencias se compilan optimizadas también en desarrollo: sin esto el motor va a tirones.
+# Dependencies are optimized in development too: without this the engine stutters.
 [profile.dev.package."*"]
 opt-level = 2
 

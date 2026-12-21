@@ -1,150 +1,100 @@
-//! El perfil en disco: cookies, marcadores, historial y `localStorage`.
+//! The user's profile: what is kept on disk between runs.
 
+use crate::history::History;
 use anyhow::{anyhow, Context as _, Result};
 use gosub_engine::cookies::{CookieStoreHandle, SqliteCookieStore};
-use gosub_engine::places::{Bookmark, Places, SqlitePlaces, VisitedPage};
 use gosub_engine::storage::{private_dir, FileLocalStore, InMemorySessionStore, PartitionPolicy, StorageService};
-use gosub_engine::tab::TabId;
 use gosub_engine::zone::ZoneServices;
-use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Marcadores e historial, sin las páginas que no se han podido cargar.
-///
-/// El motor anota cada página que termina de cargar, y la de error lo hace en la dirección que ha
-/// fallado: sin esto quedaría como visitada, y con «No se puede conectar» por título.
-#[derive(Debug)]
-pub struct History {
-    store: Box<dyn Places>,
-    failing: Mutex<HashMap<TabId, String>>,
-}
-
-impl History {
-    pub fn new(store: impl Places + 'static) -> Self {
-        Self {
-            store: Box::new(store),
-            failing: Mutex::default(),
-        }
-    }
-
-    /// `tab` va a cargar la página de error de `url`, o `None` si ya carga otra cosa.
-    pub fn set_failing(&self, tab: TabId, url: Option<&str>) {
-        let mut failing = self.failing.lock();
-        match url {
-            Some(url) => failing.insert(tab, url.to_string()),
-            None => failing.remove(&tab),
-        };
-    }
-
-    fn is_failing(&self, url: &str) -> bool {
-        self.failing.lock().values().any(|u| u == url)
-    }
-}
-
-impl Places for History {
-    fn add_bookmark(&self, url: &str, title: &str) {
-        self.store.add_bookmark(url, title);
-    }
-
-    fn remove_bookmark(&self, url: &str) {
-        self.store.remove_bookmark(url);
-    }
-
-    fn is_bookmarked(&self, url: &str) -> bool {
-        self.store.is_bookmarked(url)
-    }
-
-    fn bookmarks(&self) -> Vec<Bookmark> {
-        self.store.bookmarks()
-    }
-
-    fn set_bookmark_favicon(&self, url: &str, favicon: &[u8]) -> bool {
-        self.store.set_bookmark_favicon(url, favicon)
-    }
-
-    fn record_visit(&self, url: &str, title: &str) {
-        if !self.is_failing(url) {
-            self.store.record_visit(url, title);
-        }
-    }
-
-    fn set_visit_title(&self, url: &str, title: &str) {
-        if !self.is_failing(url) {
-            self.store.set_visit_title(url, title);
-        }
-    }
-
-    fn query_visited(&self, query: &str, limit: usize) -> Vec<VisitedPage> {
-        self.store.query_visited(query, limit)
-    }
-
-    fn clear_history(&self) {
-        self.store.clear_history();
-    }
-}
+const NAME: &str = "oligisto";
+/// What the browser was called at first.
+const OLD_NAME: &str = "oxido-browser";
 
 pub struct Profile {
+    pub dir: PathBuf,
+    /// A private window: cookies, visits and site data stay in memory and go away with it.
+    pub private: bool,
     pub services: ZoneServices,
     pub history: Arc<History>,
 }
 
 impl Profile {
-    /// Abre el perfil de `dir`, o el del usuario, y lo crea si no existe.
-    pub fn open(dir: Option<PathBuf>) -> Result<Self> {
+    /// Opens the profile in `dir`, or in the user's data folder.
+    pub fn open(dir: Option<PathBuf>, private: bool) -> Result<Self> {
         let dir = match dir {
             Some(dir) => dir,
-            None => dirs::data_dir()
-                .ok_or_else(|| anyhow!("el sistema no indica dónde guardar los datos del usuario"))?
-                .join("oxido-browser"),
+            None => default_dir(
+                &dirs::data_dir().ok_or_else(|| anyhow!("el sistema no indica dónde guardar los datos del usuario"))?,
+            )?,
         };
-        // Solo para este usuario: aquí van las cookies de sesión.
+        // For this user only: session cookies end up here.
         private_dir(&dir).with_context(|| format!("no se puede crear el perfil en {}", dir.display()))?;
 
-        let cookies: CookieStoreHandle = SqliteCookieStore::new(dir.join("cookies.sqlite"))
-            .map_err(|e| anyhow!("cookies: {e}"))?
-            .into();
-        let places = SqlitePlaces::new(dir.join("places.sqlite")).map_err(|e| anyhow!("historial: {e}"))?;
-        let history = Arc::new(History::new(places));
-        // Un `FileLocalStore` porque es el que el motor sirve desde su proceso aislado.
-        let local = FileLocalStore::open(dir.join("local-storage")).context("localStorage")?;
-
+        let history = Arc::new(History::open(&dir.join("places.sqlite"), private)?);
         let services = ZoneServices {
-            storage: Arc::new(StorageService::new(
-                Arc::new(local),
-                Arc::new(InMemorySessionStore::new()),
-            )),
-            cookie_store: Some(cookies),
-            cookie_jar: None,
             partition_policy: PartitionPolicy::TopLevelOrigin,
             places: Some(history.clone()),
+            // The rest of the default keeps everything in memory.
+            ..if private {
+                ZoneServices::default()
+            } else {
+                persistent_services(&dir)?
+            }
         };
-        Ok(Self { services, history })
+        Ok(Self {
+            dir,
+            private,
+            services,
+            history,
+        })
     }
+}
+
+fn persistent_services(dir: &Path) -> Result<ZoneServices> {
+    let cookies: CookieStoreHandle = SqliteCookieStore::new(dir.join("cookies.sqlite"))
+        .map_err(|e| anyhow!("cookies: {e}"))?
+        .into();
+    // A `FileLocalStore` because it is the one the engine serves from its isolated process.
+    let local = FileLocalStore::open(dir.join("local-storage")).context("localStorage")?;
+    Ok(ZoneServices {
+        storage: Arc::new(StorageService::new(
+            Arc::new(local),
+            Arc::new(InMemorySessionStore::new()),
+        )),
+        cookie_store: Some(cookies),
+        ..Default::default()
+    })
+}
+
+/// The profile folder inside `data`. One from before the browser changed its name is kept.
+fn default_dir(data: &Path) -> Result<PathBuf> {
+    let (dir, old) = (data.join(NAME), data.join(OLD_NAME));
+    if !dir.exists() && old.is_dir() {
+        std::fs::rename(&old, &dir).with_context(|| format!("no se puede mover el perfil de {}", old.display()))?;
+    }
+    Ok(dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gosub_engine::places::MemoryPlaces;
 
     #[test]
-    fn failed_pages_are_not_visits() {
-        let history = History::new(MemoryPlaces::new());
-        history.record_visit("https://a.test/", "A");
+    fn the_old_profile_is_moved_once() {
+        let data = std::env::temp_dir().join(format!("oligisto-profile-{}", std::process::id()));
+        let (new, old) = (data.join(NAME), data.join(OLD_NAME));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("places.sqlite"), "a").unwrap();
+        assert_eq!(default_dir(&data).unwrap(), new);
+        assert!(!old.exists());
+        assert_eq!(std::fs::read(new.join("places.sqlite")).unwrap(), b"a");
 
-        let tab = TabId::new();
-        history.set_failing(tab, Some("https://a.test/"));
-        history.record_visit("https://a.test/", "No se puede conectar");
-        history.set_visit_title("https://a.test/", "No se puede conectar");
-        history.set_failing(tab, None);
-
-        let visited = history.query_visited("", 10);
-        assert_eq!(visited.len(), 1);
-        assert_eq!((visited[0].title.as_str(), visited[0].visit_count), ("A", 1));
-
-        history.record_visit("https://a.test/", "A");
-        assert_eq!(history.query_visited("", 10)[0].visit_count, 2);
+        // With both, neither is touched.
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(default_dir(&data).unwrap(), new);
+        assert!(old.exists());
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }

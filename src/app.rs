@@ -1,44 +1,73 @@
-//! El navegador: sus pestañas, los eventos del motor y los atajos de teclado. Lo que se dibuja
-//! está en [`ui`].
+//! The browser: its tabs, the engine's events and the keyboard shortcuts. What is drawn is in
+//! [`ui`].
 
+mod omnibox;
+mod panels;
+mod sidebar;
+mod theme;
 mod ui;
+mod window;
 
 use crate::address::{self, HOME};
 use crate::downloads::Downloads;
 use crate::engine::Engine;
+use crate::pages::Look;
 use crate::profile::Profile;
+use crate::settings::Settings;
 use crate::tab::{decode_favicon, ErrorPage, Tab};
 use anyhow::{anyhow, Result};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use gosub_engine::events::{EngineEvent, LoadError, NavigationEvent, TabCommand};
-use gosub_engine::places::{Bookmark, Places as _};
+use gosub_engine::places::Places as _;
 use gosub_engine::tab::TabId;
+use omnibox::{Omnibox, Target};
+use panels::Panel;
+use parking_lot::Mutex;
+use sidebar::Sidebar;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+pub use ui::shorten;
 
-const NOTICE_TIME: Duration = Duration::from_secs(5);
+const NOTICE_TIME: Duration = Duration::from_secs(4);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Focus {
-    Address,
-    Page,
+/// A bookmark with its icon ready to be drawn.
+struct BookmarkTile {
+    url: String,
+    title: String,
+    icon: Option<egui::TextureHandle>,
 }
 
 pub struct Browser {
     engine: Engine,
     tabs: Vec<Tab>,
     active: usize,
-    /// Direcciones de las pestañas cerradas, para reabrirlas.
+    /// Addresses of the closed tabs, to reopen them.
     closed: Vec<String>,
-    /// Copia de los marcadores: se dibujan en cada fotograma y están en SQLite.
-    bookmarks: Vec<Bookmark>,
+    /// A copy of the bookmarks: they are drawn on every frame and live in SQLite.
+    bookmarks: Vec<BookmarkTile>,
     downloads: Downloads,
-    suggestions: ui::Suggestions,
-    /// A dónde llevar el teclado en el próximo fotograma.
-    focus: Option<Focus>,
-    /// El hueco de la página en el último fotograma, en puntos.
+    sidebar: Sidebar,
+    /// The address bar, when it is open.
+    omnibox: Option<Omnibox>,
+    /// Give the keyboard to the page on the next frame.
+    focus_page: bool,
+    /// The room the page had on the last frame, in points.
     page_size: egui::Vec2,
     notice: Option<(String, Instant)>,
     window_title: String,
+    settings: Settings,
+    /// The settings or the history, when they are open.
+    panel: Option<Panel>,
+    profile_dir: PathBuf,
+    /// This is a private window, which keeps nothing.
+    private: bool,
+    /// The window background in the light theme and in the dark one.
+    backdrops: [egui::TextureHandle; 2],
+    look: Arc<Look>,
+    /// The desktop has been handed the mouse so that it moves the window.
+    pointer_taken: bool,
 }
 
 impl Browser {
@@ -47,29 +76,49 @@ impl Browser {
             .wgpu_render_state
             .as_ref()
             .ok_or_else(|| anyhow!("eframe no está usando wgpu"))?;
-        // Ctrl + y Ctrl - amplían la página, no la interfaz.
+        // Ctrl + and Ctrl - zoom the page, not the interface.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let (private, profile_dir) = (profile.private, profile.dir.clone());
+        let settings = Settings::load(&profile_dir);
+        theme::install(&cc.egui_ctx, private);
+        theme::set_theme(&cc.egui_ctx, settings.theme);
 
-        let engine = Engine::start(&cc.egui_ctx, render_state, profile)?;
-        let bookmarks = engine.history().bookmarks();
+        let look = Arc::new(Look {
+            dark: AtomicBool::new(cc.egui_ctx.theme() == egui::Theme::Dark),
+            private,
+            search: Mutex::new(settings.search_template().to_string()),
+        });
+        let engine = Engine::start(&cc.egui_ctx, render_state, profile, look.clone())?;
         let mut browser = Self {
             engine,
             tabs: Vec::new(),
             active: 0,
             closed: Vec::new(),
-            bookmarks,
+            bookmarks: Vec::new(),
             downloads: Downloads::default(),
-            suggestions: ui::Suggestions::default(),
-            focus: None,
-            page_size: egui::vec2(1024.0, 640.0),
+            sidebar: Sidebar::new(settings.sidebar_pinned),
+            omnibox: None,
+            focus_page: true,
+            // Until it is drawn: this way the first tabs are not laid out twice.
+            page_size: egui::Vec2::from(crate::WINDOW_SIZE) - egui::Vec2::splat(2.0 * sidebar::GAP),
             notice: None,
             window_title: String::new(),
+            settings,
+            panel: None,
+            profile_dir,
+            private,
+            backdrops: [false, true].map(|dark| theme::backdrop(&cc.egui_ctx, dark)),
+            look,
+            pointer_taken: false,
         };
-        for url in urls.iter().filter_map(|u| address::resolve(u)) {
-            browser.open_tab(url, true);
+        browser.load_bookmarks(&cc.egui_ctx);
+        for input in &urls {
+            if let Some(url) = address::resolve(input, browser.settings.search_template()) {
+                browser.open_tab(url, true);
+            }
         }
         if browser.tabs.is_empty() {
-            browser.new_tab();
+            browser.open_tab(HOME.to_string(), true);
         }
         if browser.tabs.is_empty() {
             return Err(anyhow!("no se ha podido abrir ninguna pestaña"));
@@ -89,27 +138,65 @@ impl Browser {
         self.notice = Some((text.into(), Instant::now()));
     }
 
-    // ── Pestañas ────────────────────────────────────────────────────────────
+    /// Puts the settings into effect in what is already open.
+    fn apply_settings(&mut self, ctx: &egui::Context) {
+        theme::set_theme(ctx, self.settings.theme);
+        let template = self.settings.search_template().to_string();
+        if std::mem::replace(&mut *self.look.search.lock(), template.clone()) != template {
+            self.refresh_home();
+        }
+    }
 
-    /// Abre `url` en una pestaña nueva, a la derecha de la actual.
+    /// Reloads the home page where it is open, because something it shows has changed.
+    fn refresh_home(&mut self) {
+        for tab in &mut self.tabs {
+            if tab.url == address::HOME && tab.error_page == ErrorPage::None {
+                tab.reload(false);
+            }
+        }
+    }
+
+    fn clear_history(&mut self) {
+        self.engine.history().clear_history();
+        self.refresh_home();
+        self.notify("Historial borrado");
+    }
+
+    /// Opens a private window: another process, which shares nothing with this one but the profile
+    /// folder, for the bookmarks and the settings.
+    fn new_private_window(&mut self) {
+        let opened = std::env::current_exe().and_then(|program| {
+            std::process::Command::new(program)
+                .arg("--incognito")
+                .arg("--profile")
+                .arg(&self.profile_dir)
+                .spawn()
+        });
+        match opened {
+            // Somebody has to wait for it, or it would stay as a zombie once closed.
+            Ok(mut window) => {
+                std::thread::spawn(move || window.wait());
+            }
+            Err(e) => self.notify(format!("No se puede abrir la ventana de incógnito: {e}")),
+        }
+    }
+
+    // ── Tabs ────────────────────────────────────────────────────────────────
+
+    /// Opens `url` in a new tab, to the right of the current one.
     fn open_tab(&mut self, url: String, activate: bool) {
         let (width, height) = (self.page_size.x as u32, self.page_size.y as u32);
         let engine_tab = match self.engine.open_tab(width, height) {
             Ok(tab) => tab,
             Err(e) => return self.notify(e.to_string()),
         };
-        let mut tab = Tab::new(engine_tab);
+        let mut tab = Tab::new(engine_tab, self.settings.default_zoom);
         tab.navigate(url);
         let at = (self.active + 1).min(self.tabs.len());
         self.tabs.insert(at, tab);
         if activate {
             self.activate(at);
         }
-    }
-
-    fn new_tab(&mut self) {
-        self.open_tab(HOME.to_string(), true);
-        self.focus = Some(Focus::Address);
     }
 
     fn activate(&mut self, index: usize) {
@@ -123,8 +210,10 @@ impl Browser {
         }
         self.active = index;
         self.tabs[index].set_visible(true);
-        self.suggestions.close();
-        self.focus = Some(Focus::Page);
+        self.omnibox = None;
+        self.panel = None;
+        self.focus_page = true;
+        self.sidebar.scroll_to_active = true;
     }
 
     fn close_tab(&mut self, index: usize, ctx: &egui::Context, frame: &eframe::Frame) {
@@ -142,12 +231,12 @@ impl Browser {
 
         if self.tabs.is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            // La ventana todavía dibuja algún fotograma, y necesita una pestaña.
+            // The window still draws a frame or two, and needs a tab.
             self.active = 0;
             self.open_tab(HOME.to_string(), true);
             return;
         }
-        // Al cerrar la actual ocupa su sitio la de su derecha, o la última.
+        // When the current one closes, the one to its right takes its place, or the last one.
         let next = if index < self.active {
             self.active - 1
         } else {
@@ -166,13 +255,14 @@ impl Browser {
         }
     }
 
-    /// Sustituye una pestaña que ha dejado de funcionar por otra en la misma dirección.
+    /// Replaces a tab that has crashed with another one at the same address.
     fn revive(&mut self, index: usize, frame: &eframe::Frame) {
         let (width, height) = (self.page_size.x as u32, self.page_size.y as u32);
         match self.engine.open_tab(width, height) {
             Ok(engine_tab) => {
                 let url = self.tabs[index].url.clone();
-                let mut old = std::mem::replace(&mut self.tabs[index], Tab::new(engine_tab));
+                let mut old =
+                    std::mem::replace(&mut self.tabs[index], Tab::new(engine_tab, self.settings.default_zoom));
                 old.free_texture(frame);
                 self.engine.close_tab(old.id());
                 self.tabs[index].navigate(url);
@@ -181,39 +271,58 @@ impl Browser {
         }
     }
 
-    // ── Navegación ──────────────────────────────────────────────────────────
+    // ── Navigation ──────────────────────────────────────────────────────────
 
-    fn go(&mut self, input: &str) {
-        if let Some(url) = address::resolve(input) {
-            self.tab().navigate(url);
+    fn go(&mut self, input: &str, target: Target) {
+        self.omnibox = None;
+        self.panel = None;
+        self.focus_page = true;
+        match (address::resolve(input, self.settings.search_template()), target) {
+            (Some(url), Target::Current) => self.tab().navigate(url),
+            (Some(url), Target::NewTab) => self.open_tab(url, true),
+            (None, _) => {}
         }
-        self.suggestions.close();
-        self.focus = Some(Focus::Page);
+    }
+
+    fn load_bookmarks(&mut self, ctx: &egui::Context) {
+        let tile = |bookmark: gosub_engine::places::Bookmark| BookmarkTile {
+            icon: bookmark.favicon.and_then(|icon| load_favicon(ctx, &icon)),
+            url: bookmark.url,
+            title: bookmark.title,
+        };
+        self.bookmarks = self.engine.history().bookmarks().into_iter().map(tile).collect();
     }
 
     fn is_bookmarked(&self, url: &str) -> bool {
         self.bookmarks.iter().any(|b| b.url == url)
     }
 
-    fn toggle_bookmark(&mut self) {
+    fn toggle_bookmark(&mut self, ctx: &egui::Context) {
         let tab = &self.tabs[self.active];
         if address::display(&tab.url).is_empty() || tab.error_page != ErrorPage::None {
             return;
         }
-        if self.is_bookmarked(&tab.url) {
-            self.engine.history().remove_bookmark(&tab.url);
+        let history = self.engine.history();
+        let notice = if self.is_bookmarked(&tab.url) {
+            history.remove_bookmark(&tab.url);
+            "Marcador eliminado"
         } else {
-            self.engine.history().add_bookmark(&tab.url, tab.label());
-        }
-        self.bookmarks = self.engine.history().bookmarks();
+            history.add_bookmark(&tab.url, tab.label());
+            if let Some(icon) = &tab.favicon_bytes {
+                history.set_bookmark_favicon(&tab.url, icon);
+            }
+            "Añadido a marcadores"
+        };
+        self.notify(notice);
+        self.load_bookmarks(ctx);
     }
 
-    fn remove_bookmark(&mut self, url: &str) {
+    fn remove_bookmark(&mut self, url: &str, ctx: &egui::Context) {
         self.engine.history().remove_bookmark(url);
-        self.bookmarks = self.engine.history().bookmarks();
+        self.load_bookmarks(ctx);
     }
 
-    // ── Eventos del motor ───────────────────────────────────────────────────
+    // ── Engine events ───────────────────────────────────────────────────────
 
     fn drain_events(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.engine.next_event() {
@@ -238,9 +347,17 @@ impl Browser {
             EngineEvent::FocusChanged { tab_id, editable, .. } => self.with(tab_id, |tab| tab.editable = editable),
             EngineEvent::HitTestResult { tab_id, token, hit } => self.with(tab_id, |tab| tab.set_hit(token, hit)),
             EngineEvent::FavIconChanged { tab_id, favicon } => {
-                let texture = decode_favicon(&favicon)
-                    .map(|icon| ctx.load_texture("favicon", icon, egui::TextureOptions::LINEAR));
-                self.with(tab_id, |tab| tab.favicon = texture);
+                let Some(index) = self.index_of(tab_id) else { return };
+                let tab = &mut self.tabs[index];
+                tab.favicon = load_favicon(ctx, &favicon);
+                tab.favicon_bytes = tab.favicon.is_some().then(|| favicon.to_vec());
+                // Not from a private window: a new icon would tell that the page was visited.
+                if !self.private
+                    && tab.favicon.is_some()
+                    && self.engine.history().set_bookmark_favicon(&tab.url, &favicon)
+                {
+                    self.load_bookmarks(ctx);
+                }
             }
             EngineEvent::ClipboardWrite { text, .. } => ctx.copy_text(text),
             EngineEvent::PasteRequested { .. } => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
@@ -271,7 +388,6 @@ impl Browser {
     }
 
     fn on_navigation(&mut self, index: usize, event: NavigationEvent) {
-        let editing = index == self.active && self.suggestions.editing;
         let tab = &mut self.tabs[index];
         match event {
             NavigationEvent::Started { nav_id, .. } => {
@@ -287,18 +403,14 @@ impl Browser {
                 tab.loading = false;
                 tab.hover_url = None;
                 tab.editable = false;
-                // El motor manda el icono después, si la página nueva tiene.
+                // The engine sends the icon later, if the new page has one.
                 tab.favicon = None;
+                tab.favicon_bytes = None;
                 if tab.error_page == ErrorPage::Loading(nav_id) {
                     tab.error_page = ErrorPage::Shown;
                     self.engine.history().set_failing(tab.id(), None);
                 }
-                if editing {
-                    // No se borra lo que el usuario está escribiendo.
-                    tab.url = url.into();
-                } else {
-                    tab.set_url(url.as_str());
-                }
+                tab.url = url.into();
             }
             NavigationEvent::Failed { url, error, .. } => {
                 tab.loading = false;
@@ -307,18 +419,18 @@ impl Browser {
                     return;
                 }
                 log::info!("no se ha podido cargar {url}: {error:?}");
-                // Si falla la propia página de error no se insiste, o no acabaría nunca.
+                // If the error page itself fails there is no second try, or it would never end.
                 if matches!(tab.error_page, ErrorPage::Requested | ErrorPage::Loading(_)) {
                     tab.error_page = ErrorPage::None;
                     self.engine.history().set_failing(tab.id(), None);
                     return;
                 }
-                tab.set_url(url.as_str());
+                tab.url = url.to_string();
                 tab.error_page = ErrorPage::Requested;
                 self.engine.history().set_failing(tab.id(), Some(url.as_str()));
                 tab.title.clear();
                 tab.send(TabCommand::LoadHtml {
-                    html: crate::pages::error(url.as_str(), &error),
+                    html: crate::pages::error(url.as_str(), &error, &self.look),
                     base_url: url.into(),
                 });
             }
@@ -328,11 +440,10 @@ impl Browser {
             }
             NavigationEvent::Cancelled { .. } => {
                 tab.loading = false;
-                // Sigue la página que había (una descarga, por ejemplo): vuelve su dirección.
+                // The previous page stays (with a download, for example), so its address comes
+                // back.
                 if let Some(url) = tab.engine.handle.url() {
-                    if !editing {
-                        tab.set_url(url.as_str());
-                    }
+                    tab.url = url.to_string();
                 }
             }
             NavigationEvent::HistoryChanged { history } => {
@@ -352,21 +463,36 @@ impl Browser {
         let ctrl = Modifiers::COMMAND;
         let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
 
-        // Las que llevan Mayús van antes: egui las daría también por buenas sin ella.
+        // Those with Shift go first: egui would also accept them without it.
         if pressed(ctrl_shift, Key::T) {
             self.reopen_tab();
+            self.sidebar.peek(ctx);
+        }
+        if pressed(ctrl_shift, Key::P) {
+            self.new_private_window();
+        }
+        if pressed(ctrl, Key::H) {
+            self.toggle_history();
+        }
+        if pressed(ctrl, Key::Comma) {
+            self.toggle_settings();
         }
         if pressed(ctrl_shift, Key::R) {
             self.tab().reload(true);
         }
         if pressed(ctrl_shift, Key::Tab) {
             self.activate((self.active + self.tabs.len() - 1) % self.tabs.len());
+            self.sidebar.peek(ctx);
         }
         if pressed(ctrl, Key::Tab) {
             self.activate((self.active + 1) % self.tabs.len());
+            self.sidebar.peek(ctx);
         }
         if pressed(ctrl, Key::T) {
-            self.new_tab();
+            self.open_omnibox(Target::NewTab);
+        }
+        if pressed(ctrl, Key::B) {
+            self.sidebar.pinned = !self.sidebar.pinned;
         }
         if pressed(ctrl, Key::W) {
             self.close_tab(self.active, ctx, frame);
@@ -375,15 +501,15 @@ impl Browser {
             self.tab().reload(false);
         }
         if pressed(ctrl, Key::L) {
-            self.focus = Some(Focus::Address);
+            self.open_omnibox(Target::Current);
         }
         if pressed(Modifiers::ALT, Key::D) {
-            self.focus = Some(Focus::Address);
-            // Con Alt la tecla produce además su letra, que acabaría escrita en la barra.
+            self.open_omnibox(Target::Current);
+            // With Alt the key also produces its letter, which would end up in the bar.
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
         }
         if pressed(ctrl, Key::D) {
-            self.toggle_bookmark();
+            self.toggle_bookmark(ctx);
         }
         if pressed(Modifiers::ALT, Key::ArrowLeft) {
             self.tab().send(TabCommand::GoBack);
@@ -401,7 +527,7 @@ impl Browser {
             self.tab().zoom_step(false);
         }
         if pressed(ctrl, Key::Num0) {
-            self.tab().zoom = 1.0;
+            self.tab().zoom = self.settings.default_zoom;
         }
         const NUMBERS: [Key; 8] = [
             Key::Num1,
@@ -416,16 +542,19 @@ impl Browser {
         for (index, key) in NUMBERS.into_iter().enumerate() {
             if pressed(ctrl, key) {
                 self.activate(index);
+                self.sidebar.peek(ctx);
             }
         }
         if pressed(ctrl, Key::Num9) {
             self.activate(self.tabs.len() - 1);
+            self.sidebar.peek(ctx);
         }
-        if self.tab().loading && !self.suggestions.editing && pressed(Modifiers::NONE, Key::Escape) {
+        if self.tab().loading && self.omnibox.is_none() && self.panel.is_none() && pressed(Modifiers::NONE, Key::Escape)
+        {
             self.tab().send(TabCommand::CancelNavigation);
         }
 
-        // Los botones laterales del ratón.
+        // The side buttons of the mouse.
         let (back, forward) = ctx.input(|i| {
             (
                 i.pointer.button_pressed(egui::PointerButton::Extra1),
@@ -441,9 +570,27 @@ impl Browser {
     }
 }
 
+fn load_favicon(ctx: &egui::Context, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    let icon = decode_favicon(bytes)?;
+    Some(ctx.load_texture("favicon", icon, egui::TextureOptions::LINEAR))
+}
+
 impl eframe::App for Browser {
+    /// Transparent: the corners of the window are round.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.release_taken_pointer(ctx, input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let dark = ui.visuals().dark_mode;
+        if self.look.dark.swap(dark, Ordering::Relaxed) != dark && !self.private {
+            self.refresh_home();
+        }
         self.drain_events(&ctx);
         self.shortcuts(&ctx, frame);
 
@@ -453,8 +600,10 @@ impl eframe::App for Browser {
                 None => self.notice = None,
             }
         }
-        let title = format!("{} — Óxido", self.tab().label());
-        // Solo al cambiar: cada orden a la ventana pide otro fotograma, y no pararía nunca.
+        let suffix = if self.private { " (incógnito)" } else { "" };
+        let title = format!("{} — {}{suffix}", self.tab().label(), crate::NAME);
+        // Only when it changes: every command to the window asks for another frame, so it would
+        // never stop.
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;

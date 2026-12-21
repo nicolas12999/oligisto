@@ -1,7 +1,7 @@
-//! El dispositivo wgpu de eframe, prestado a Vello.
+//! eframe's wgpu device, lent to Vello.
 //!
-//! La página y la interfaz comparten dispositivo y cola, así que la textura que pinta el motor
-//! se le pasa a egui directamente, sin copiarla a la CPU.
+//! The page and the interface share device and queue, so the texture the engine paints goes
+//! straight to egui, without a copy through the CPU.
 
 use eframe::egui_wgpu::RenderState;
 use gosub_renderer_vello::WgpuContextProvider;
@@ -47,10 +47,10 @@ impl WgpuContextProvider for Gpu {
     }
 
     fn create_texture(&self, width: u32, height: u32, format: wgpu::TextureFormat) -> u64 {
-        // wgpu trata como error fatal una textura de lado cero o mayor que el límite.
+        // wgpu treats a texture with a zero side, or one over the limit, as a fatal error.
         let max = self.device.limits().max_texture_dimension_2d;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("oxido-page"),
+            label: Some("oligisto-page"),
             size: wgpu::Extent3d {
                 width: width.clamp(1, max),
                 height: height.clamp(1, max),
