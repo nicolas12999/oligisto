@@ -271,7 +271,7 @@ impl Browser {
             section(ui, text::search());
             setting(ui, text::search_engine(), text::search_engine_hint(), |ui| {
                 let engines = [
-                    (SearchEngine::Startpage, "Startpage"),
+                    (SearchEngine::DuckDuckGo, "DuckDuckGo"),
                     (SearchEngine::Brave, "Brave"),
                     (SearchEngine::Custom, text::other()),
                 ];

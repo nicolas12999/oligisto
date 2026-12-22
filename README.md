@@ -82,10 +82,10 @@ visit or from your internet provider.
 
 - **JavaScript.** The engine has initial support through V8, which is off here: it only works
   without isolating the process that renders the page.
-- **Searching, some of the time.** Startpage, the default search engine, checks its visitors with
-  JavaScript (in December 2026, with [Anubis](https://anubis.techaro.lol)). When it does, the page
-  stays at "Verifying your request" and there are no results. Brave may ask for a captcha instead.
-  Settings take any other engine that works without JavaScript.
+- **Searching, some of the time.** DuckDuckGo, the default search engine, is used through its Lite
+  version, which works without JavaScript. It may still ask you to pick some images before it shows
+  the results, and Brave may ask for a captcha too. Settings take any other engine that works
+  without JavaScript.
 - **Isolated rendering.** On Linux the engine runs the network, cookies, storage and image decoding
   in sandboxed processes, but with Vello the HTML and CSS are handled in the main process. Keep that
   in mind before opening pages you do not trust.

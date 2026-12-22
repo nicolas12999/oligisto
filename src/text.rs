@@ -229,9 +229,9 @@ texts! {
     other: "Otro", "Other", "其他";
     custom_search_hint: "Tiene que funcionar sin JavaScript", "It has to work without JavaScript", "必须能在没有 JavaScript 的情况下使用";
     custom_search_wrong:
-        "Escribe su dirección con %s en el parámetro de la búsqueda. Hasta entonces se usa Startpage",
-        "Type its address with %s in the search parameter. Until then, Startpage is used",
-        "请输入其网址，并在搜索参数处写 %s。在此之前将使用 Startpage";
+        "Escribe su dirección con %s en el parámetro de la búsqueda. Hasta entonces se usa DuckDuckGo",
+        "Type its address with %s in the search parameter. Until then, DuckDuckGo is used",
+        "请输入其网址，并在搜索参数处写 %s。在此之前将使用 DuckDuckGo";
     custom_search_example:
         "https://ejemplo.com/buscar?q=%s",
         "https://example.com/search?q=%s",

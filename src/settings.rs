@@ -18,20 +18,20 @@ pub enum ThemeChoice {
     Dark,
 }
 
-/// Both may ask for proof that there is a person behind, which takes JavaScript, and the engine does
-/// not run it yet.
+/// Both may ask for proof that there is a person behind. DuckDuckGo's Lite version does it with a
+/// plain form, without the JavaScript that the engine does not run yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchEngine {
     #[default]
     // The one there was before: without this, the whole file would be taken for a broken one.
-    #[serde(alias = "duckduckgo")]
-    Startpage,
+    #[serde(alias = "startpage")]
+    DuckDuckGo,
     Brave,
     Custom,
 }
 
-const STARTPAGE: &str = "https://www.startpage.com/sp/search?query=%s";
+const DUCKDUCKGO: &str = "https://lite.duckduckgo.com/lite/?q=%s";
 const BRAVE: &str = "https://search.brave.com/search?q=%s";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,7 +98,7 @@ impl Settings {
         match self.search {
             SearchEngine::Brave => BRAVE,
             SearchEngine::Custom if valid_template(&self.custom_search) => self.custom_search.trim(),
-            SearchEngine::Startpage | SearchEngine::Custom => STARTPAGE,
+            SearchEngine::DuckDuckGo | SearchEngine::Custom => DUCKDUCKGO,
         }
     }
 
@@ -158,11 +158,11 @@ mod tests {
         assert_eq!((loaded.search, loaded.default_zoom), (SearchEngine::Brave, 1.0));
 
         // The search engine that is gone does not take the rest of the settings with it.
-        std::fs::write(dir.join(FILE), r#"{"search":"duckduckgo","theme":"dark"}"#).unwrap();
+        std::fs::write(dir.join(FILE), r#"{"search":"startpage","theme":"dark"}"#).unwrap();
         let loaded = Settings::load(&dir);
         assert_eq!(
             (loaded.search, loaded.theme),
-            (SearchEngine::Startpage, ThemeChoice::Dark)
+            (SearchEngine::DuckDuckGo, ThemeChoice::Dark)
         );
 
         std::fs::write(dir.join(FILE), "{").unwrap();
@@ -186,10 +186,10 @@ mod tests {
             search: SearchEngine::Custom,
             ..Default::default()
         };
-        assert_eq!(settings.search_template(), STARTPAGE);
+        assert_eq!(settings.search_template(), DUCKDUCKGO);
         settings.custom_search = " https://a.test/?q=%s ".into();
         assert_eq!(settings.search_template(), "https://a.test/?q=%s");
-        assert!(valid_template(STARTPAGE) && valid_template(BRAVE));
+        assert!(valid_template(DUCKDUCKGO) && valid_template(BRAVE));
     }
 
     #[test]
