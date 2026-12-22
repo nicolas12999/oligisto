@@ -197,7 +197,10 @@ impl Browser {
     /// Opens `url` in a new tab, to the right of the current one.
     fn open_tab(&mut self, url: String, activate: bool) {
         let (width, height) = (self.page_size.x as u32, self.page_size.y as u32);
-        let engine_tab = match self.engine.open_tab(width, height) {
+        let engine_tab = match self
+            .engine
+            .open_tab(width, height, self.look.dark.load(Ordering::Relaxed))
+        {
             Ok(tab) => tab,
             Err(e) => return self.notify(e.to_string()),
         };
@@ -269,7 +272,10 @@ impl Browser {
     /// Replaces a tab that has crashed with another one at the same address.
     fn revive(&mut self, index: usize, frame: &eframe::Frame) {
         let (width, height) = (self.page_size.x as u32, self.page_size.y as u32);
-        match self.engine.open_tab(width, height) {
+        match self
+            .engine
+            .open_tab(width, height, self.look.dark.load(Ordering::Relaxed))
+        {
             Ok(engine_tab) => {
                 let url = self.tabs[index].url.clone();
                 let mut old =
@@ -602,8 +608,13 @@ impl eframe::App for Browser {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dark = ui.visuals().dark_mode;
-        if self.look.dark.swap(dark, Ordering::Relaxed) != dark && !self.private {
-            self.refresh_home();
+        if self.look.dark.swap(dark, Ordering::Relaxed) != dark {
+            for tab in &self.tabs {
+                tab.engine.set_dark(dark);
+            }
+            if !self.private {
+                self.refresh_home();
+            }
         }
         self.drain_events(&ctx);
         self.shortcuts(&ctx, frame);

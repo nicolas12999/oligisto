@@ -15,11 +15,12 @@ name = "oligisto"
 path = "src/main.rs"
 
 [dependencies]
-# The engine has no releases, so it is pinned to a commit to keep builds reproducible.
+# The engine has no releases, so it is pinned to a commit to keep builds reproducible. It comes from
+# a fork of gosub-io/gosub-engine with fixes that are not there yet.
 # To update it, change the `rev` on all three lines at once.
-gosub_engine = { git = "https://github.com/gosub-io/gosub-engine.git", rev = "75b6fbed617f89d0c4e96245ba2a2fc965ddc502", features = ["sqlite_places"] }
-gosub_render_pipeline = { git = "https://github.com/gosub-io/gosub-engine.git", rev = "75b6fbed617f89d0c4e96245ba2a2fc965ddc502" }
-gosub_renderer_vello = { git = "https://github.com/gosub-io/gosub-engine.git", rev = "75b6fbed617f89d0c4e96245ba2a2fc965ddc502" }
+gosub_engine = { git = "https://github.com/nicolas12999/gosub-engine.git", rev = "ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc", features = ["sqlite_places"] }
+gosub_render_pipeline = { git = "https://github.com/nicolas12999/gosub-engine.git", rev = "ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc" }
+gosub_renderer_vello = { git = "https://github.com/nicolas12999/gosub-engine.git", rev = "ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc" }
 
 # eframe/egui and vello must stay on the versions the engine uses: they share wgpu types.
 eframe = { version = "0.35.0", features = ["wgpu"] }

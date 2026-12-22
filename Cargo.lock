@@ -2277,7 +2277,7 @@ dependencies = [
 [[package]]
 name = "gosub_config"
 version = "0.1.1"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "cow-utils",
  "log",
@@ -2293,7 +2293,7 @@ dependencies = [
 [[package]]
 name = "gosub_css3"
 version = "0.1.2"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "anyhow",
  "colors-transform",
@@ -2313,7 +2313,7 @@ dependencies = [
 [[package]]
 name = "gosub_engine"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "allsorts",
  "anyhow",
@@ -2373,7 +2373,7 @@ dependencies = [
 [[package]]
 name = "gosub_fontmanager"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "cosmic-text",
  "cow-utils",
@@ -2386,7 +2386,7 @@ dependencies = [
 [[package]]
 name = "gosub_html5"
 version = "0.1.1"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "cow-utils",
  "gosub_css3",
@@ -2407,7 +2407,7 @@ dependencies = [
 [[package]]
 name = "gosub_interface"
 version = "0.1.2"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2419,7 +2419,7 @@ dependencies = [
 [[package]]
 name = "gosub_ipc"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "libc",
  "postcard",
@@ -2430,7 +2430,7 @@ dependencies = [
 [[package]]
 name = "gosub_lattice"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "anyhow",
 ]
@@ -2438,7 +2438,7 @@ dependencies = [
 [[package]]
 name = "gosub_render_pipeline"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "anyhow",
  "base64",
@@ -2471,7 +2471,7 @@ dependencies = [
 [[package]]
 name = "gosub_renderer_vello"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "anyhow",
  "fontique",
@@ -2489,7 +2489,7 @@ dependencies = [
 [[package]]
 name = "gosub_sandbox"
 version = "0.1.0"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "gosub_ipc",
  "libc",
@@ -2501,7 +2501,7 @@ dependencies = [
 [[package]]
 name = "gosub_shared"
 version = "0.1.1"
-source = "git+https://github.com/gosub-io/gosub-engine.git?rev=75b6fbed617f89d0c4e96245ba2a2fc965ddc502#75b6fbed617f89d0c4e96245ba2a2fc965ddc502"
+source = "git+https://github.com/nicolas12999/gosub-engine.git?rev=ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc#ee01cc7edf9adf3c2e31adda8c68d7b4e18bbcfc"
 dependencies = [
  "anyhow",
  "chardetng",

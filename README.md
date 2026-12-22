@@ -66,6 +66,7 @@ window, and everything else shows up when it is needed.
 - History by day, with search, and a way to forget one page or all of them.
 - Settings: language, theme, both bars, default zoom, search engine, downloads folder, and clearing the history
   or the cookies and site data.
+- Web pages that have a dark version follow the theme of the browser.
 - Error pages that explain what went wrong, invalid certificates included.
 
 ### Your data

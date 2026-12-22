@@ -12,7 +12,7 @@ use eframe::egui_wgpu::RenderState;
 use gosub_engine::cookies::{CookieJarHandle, CookieStoreHandle};
 use gosub_engine::events::{EngineEvent, TabCommand};
 use gosub_engine::storage::StorageService;
-use gosub_engine::tab::{TabHandle, TabId};
+use gosub_engine::tab::{ColorScheme, MediaOverrides, TabHandle, TabId};
 use gosub_engine::zone::{Zone, ZoneConfig, ZoneId};
 use gosub_engine::{DefaultRenderConfig, GosubEngine, Setting};
 use gosub_render_pipeline::render::backend::ExternalHandle;
@@ -45,6 +45,18 @@ impl EngineTab {
     /// keeps letters in place when typing fast.
     pub fn send(&self, command: TabCommand) {
         let _ = self.commands.send(command);
+    }
+
+    /// What `prefers-color-scheme` answers to the page, which is styled again if it is already
+    /// there. It holds from one page to the next.
+    pub fn set_dark(&self, dark: bool) {
+        let color_scheme = Some(if dark { ColorScheme::Dark } else { ColorScheme::Light });
+        self.send(TabCommand::SetMediaOverrides {
+            overrides: MediaOverrides {
+                color_scheme,
+                ..Default::default()
+            },
+        });
     }
 }
 
@@ -91,6 +103,9 @@ impl Engine {
 
         let config = ZoneConfig::builder()
             .max_tabs(MAX_TABS)
+            // The engine is built without it: this makes pages show what they have for browsers that
+            // do not run it, such as the redirect of DuckDuckGo's results.
+            .javascript_enabled(false)
             .build()
             .map_err(|e| anyhow!("zona: {e}"))?;
         let storage = profile.services.storage.clone();
@@ -147,7 +162,7 @@ impl Engine {
         self.events.try_recv().ok()
     }
 
-    pub fn open_tab(&mut self, width: u32, height: u32) -> Result<EngineTab> {
+    pub fn open_tab(&mut self, width: u32, height: u32, dark: bool) -> Result<EngineTab> {
         let handle = self
             .runtime
             .block_on(
@@ -169,7 +184,10 @@ impl Engine {
                 }
             }
         });
-        Ok(EngineTab { handle, commands })
+        let tab = EngineTab { handle, commands };
+        // Before any page, or it would show in the other theme first.
+        tab.set_dark(dark);
+        Ok(tab)
     }
 
     pub fn close_tab(&mut self, id: TabId) {
