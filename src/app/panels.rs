@@ -7,6 +7,7 @@ use super::Browser;
 use crate::history::Visit;
 use crate::settings::{valid_template, SearchEngine, Settings, ThemeChoice};
 use crate::tab::ZOOM_STEPS;
+use crate::text::{self, Language};
 use eframe::egui::{self, pos2, vec2, Align, Color32, Id, Layout, Rect, RichText, Sense, Stroke, TextStyle, Vec2};
 
 const WIDTH: f32 = 640.0;
@@ -76,12 +77,13 @@ impl HistoryPanel {
 }
 
 impl Browser {
-    pub(super) fn toggle_settings(&mut self) {
+    pub(super) fn toggle_settings(&mut self, ctx: &egui::Context) {
         if matches!(self.panel, Some(Panel::Settings { .. })) {
             return self.close_panel();
         }
         // Another window may have changed them.
         self.settings = Settings::load(&self.profile_dir);
+        self.apply_settings(ctx);
         self.omnibox = None;
         self.panel = Some(Panel::Settings { confirm: None });
     }
@@ -121,13 +123,13 @@ impl Browser {
                 ui.set_width(size.x);
                 ui.set_height(size.y);
                 let title = match panel {
-                    Panel::Settings { .. } => "Ajustes",
-                    Panel::History(_) => "Historial",
+                    Panel::Settings { .. } => text::settings(),
+                    Panel::History(_) => text::history(),
                 };
                 let close = ui.horizontal(|ui| {
                     ui.heading(title);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        icon_button(ui, icons::X, "Cerrar (Esc)", true).clicked()
+                        icon_button(ui, icons::X, &text::with_keys(text::close(), "Esc"), true).clicked()
                     })
                     .inner
                 });
@@ -150,23 +152,21 @@ impl Browser {
     fn history_panel(&mut self, ui: &mut egui::Ui, panel: &mut HistoryPanel, actions: &mut Vec<Action>) {
         let palette = theme::of(ui);
         if self.private {
-            empty(
-                ui,
-                icons::DETECTIVE,
-                "En una ventana de incógnito no se guarda el historial",
-            );
+            empty(ui, icons::DETECTIVE, text::no_private_history());
             return;
         }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !panel.visits.is_empty() && confirm_button(ui, &mut panel.confirm, Clear::History, "Borrar todo") {
+                if !panel.visits.is_empty()
+                    && confirm_button(ui, &mut panel.confirm, Clear::History, text::delete_all())
+                {
                     self.clear_history();
                     panel.visits.clear();
                     panel.filter();
                 }
                 let search = egui::TextEdit::singleline(&mut panel.query)
                     .id(Id::new("history search"))
-                    .hint_text("Buscar en el historial")
+                    .hint_text(text::search_history())
                     .margin(egui::Margin::symmetric(12, 8))
                     .background_color(palette.hover)
                     .desired_width(ui.available_width());
@@ -182,9 +182,9 @@ impl Browser {
         ui.add_space(8.0);
         if panel.rows.is_empty() {
             let text = if panel.visits.is_empty() {
-                "Aquí aparecerán las páginas que visites"
+                text::history_empty()
             } else {
-                "Ninguna página coincide"
+                text::no_matches()
             };
             empty(ui, icons::CLOCK_COUNTER_CLOCKWISE, text);
             return;
@@ -229,100 +229,106 @@ impl Browser {
             ui.set_width(ui.available_width() - 10.0);
             let settings = &mut self.settings;
 
-            section(ui, "Apariencia");
+            section(ui, text::appearance());
+            setting(ui, text::language_title(), text::language_hint(), |ui| {
+                segmented(ui, &mut settings.language, &Language::NAMES);
+            });
             let hint = if self.private {
-                "En las ventanas de incógnito es siempre el mismo"
+                text::theme_private_hint()
             } else {
-                "El del sistema cambia con el escritorio"
+                text::theme_hint()
             };
-            setting(ui, "Tema", hint, |ui| {
+            setting(ui, text::theme(), hint, |ui| {
                 let themes = [
-                    (ThemeChoice::System, "Sistema"),
-                    (ThemeChoice::Light, "Claro"),
-                    (ThemeChoice::Dark, "Oscuro"),
+                    (ThemeChoice::System, text::theme_system()),
+                    (ThemeChoice::Light, text::theme_light()),
+                    (ThemeChoice::Dark, text::theme_dark()),
                 ];
                 segmented(ui, &mut settings.theme, &themes);
             });
+            setting(ui, text::sidebar_pinned(), text::sidebar_pinned_hint(), |ui| {
+                switch(ui, &mut settings.sidebar_pinned, text::sidebar_pinned());
+            });
             setting(
                 ui,
-                "Barra lateral fija",
-                "Si no, sale al llevar el ratón al borde izquierdo",
-                |ui| switch(ui, &mut settings.sidebar_pinned, "Barra lateral fija"),
+                text::bookmark_bar_pinned(),
+                text::bookmark_bar_pinned_hint(),
+                |ui| {
+                    switch(ui, &mut settings.bookmark_bar_pinned, text::bookmark_bar_pinned());
+                },
             );
-            setting(ui, "Zoom de las páginas", "El que tienen al abrir una pestaña", |ui| {
+            setting(ui, text::default_zoom(), text::default_zoom_hint(), |ui| {
                 egui::ComboBox::from_id_salt("zoom")
                     .width(90.0)
-                    .selected_text(percent(settings.default_zoom))
+                    .selected_text(text::percent(settings.default_zoom))
                     .show_ui(ui, |ui| {
                         for step in ZOOM_STEPS {
-                            ui.selectable_value(&mut settings.default_zoom, step, percent(step));
+                            ui.selectable_value(&mut settings.default_zoom, step, text::percent(step));
                         }
                     });
             });
 
-            section(ui, "Búsqueda");
-            setting(
-                ui,
-                "Buscador",
-                "Para lo que escribas en la barra de direcciones",
-                |ui| {
-                    let engines = [
-                        (SearchEngine::DuckDuckGo, "DuckDuckGo"),
-                        (SearchEngine::Brave, "Brave"),
-                        (SearchEngine::Custom, "Otro"),
-                    ];
-                    segmented(ui, &mut settings.search, &engines);
-                },
-            );
+            section(ui, text::search());
+            setting(ui, text::search_engine(), text::search_engine_hint(), |ui| {
+                let engines = [
+                    (SearchEngine::Startpage, "Startpage"),
+                    (SearchEngine::Brave, "Brave"),
+                    (SearchEngine::Custom, text::other()),
+                ];
+                segmented(ui, &mut settings.search, &engines);
+            });
             if settings.search == SearchEngine::Custom {
                 let valid = valid_template(&settings.custom_search);
                 let hint = if valid {
-                    "Tiene que funcionar sin JavaScript"
+                    text::custom_search_hint()
                 } else {
-                    "Escribe su dirección con %s en el parámetro de la búsqueda. Hasta entonces se usa DuckDuckGo"
+                    text::custom_search_wrong()
                 };
-                let example = "https://ejemplo.com/buscar?q=%s";
+                let example = text::custom_search_example();
                 text_setting(ui, &mut settings.custom_search, example, hint, !valid);
             }
 
-            section(ui, "Descargas");
+            section(ui, text::downloads());
             let default = Settings::default().downloads();
             let default = default.map(|d| d.display().to_string()).unwrap_or_default();
             let missing = !settings.download_dir.trim().is_empty() && settings.custom_download_dir().is_none();
             let hint = if missing {
-                format!("Esa carpeta no existe. Se usa {default}")
+                text::download_dir_missing(&default)
             } else {
-                "La carpeta donde se guardan. Vacío, la del sistema".to_string()
+                text::download_dir_hint().to_string()
             };
             text_setting(ui, &mut settings.download_dir, &default, &hint, missing);
 
-            section(ui, "Privacidad");
+            section(ui, text::privacy());
             if !self.private {
-                let hint = "Las páginas visitadas. Los marcadores se conservan";
-                setting(ui, "Historial", hint, |ui| {
-                    if confirm_button(ui, confirm, Clear::History, "Borrar") {
+                let hint = text::clear_history_hint();
+                setting(ui, text::history(), hint, |ui| {
+                    if confirm_button(ui, confirm, Clear::History, text::clear()) {
                         self.clear_history();
                     }
                 });
             }
-            let hint = "Se cerrará la sesión en todos los sitios";
-            setting(ui, "Cookies y datos de los sitios", hint, |ui| {
-                if confirm_button(ui, confirm, Clear::SiteData, "Borrar") {
+            let hint = text::site_data_hint();
+            setting(ui, text::site_data(), hint, |ui| {
+                if confirm_button(ui, confirm, Clear::SiteData, text::clear()) {
                     let result = match self.engine.clear_site_data() {
-                        Ok(()) => "Cookies y datos borrados".to_string(),
-                        Err(e) => format!("No se han podido borrar todos los datos: {e}"),
+                        Ok(()) => text::site_data_cleared().to_string(),
+                        Err(e) => text::site_data_not_cleared(e),
                     };
                     self.notify(result);
                 }
             });
 
             ui.add_space(18.0);
-            let about = format!("{} {} · motor Gosub", crate::NAME, env!("CARGO_PKG_VERSION"));
+            let about = format!("{} {} · {}", crate::NAME, env!("CARGO_PKG_VERSION"), text::engine());
             ui.label(RichText::new(about).small().color(theme::of(ui).weak));
         });
         if self.settings != before {
             if self.settings.sidebar_pinned != before.sidebar_pinned {
                 self.sidebar.pinned = self.settings.sidebar_pinned;
+            }
+            if self.settings.bookmark_bar_pinned != before.bookmark_bar_pinned {
+                self.bookmark_bar.pinned = self.settings.bookmark_bar_pinned;
             }
             self.apply_settings(ui.ctx());
             if let Err(e) = self.settings.save(&self.profile_dir) {
@@ -330,10 +336,6 @@ impl Browser {
             }
         }
     }
-}
-
-fn percent(zoom: f32) -> String {
-    format!("{:.0} %", zoom * 100.0)
 }
 
 /// What is shown when there is nothing to list.
@@ -367,7 +369,7 @@ fn visit_row(ui: &mut egui::Ui, visit: &Visit, actions: &mut Vec<Action>) -> boo
         let button = Rect::from_center_size(rect.right_center() - vec2(20.0, 0.0), Vec2::splat(28.0));
         right = button.left();
         let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("forget", &visit.url)).max_rect(button));
-        forget = icon_button(&mut ui, icons::X, "Quitar del historial", true).clicked();
+        forget = icon_button(&mut ui, icons::X, text::forget_visit(), true).clicked();
     }
     let text = Rect::from_min_max(pos2(rect.left() + 54.0, rect.top()), pos2(right, rect.bottom()));
     link_text(ui, text, &visit.title, &visit.url);
@@ -472,8 +474,8 @@ fn confirm_button(ui: &mut egui::Ui, pending: &mut Option<Clear>, what: Clear, t
     }
     // The layout goes from right to left, so this takes the place of the button that was pressed: a
     // double click by mistake deletes nothing.
-    let cancelled = ui.button("Cancelar").clicked();
-    let sure = RichText::new("Sí, borrar").color(palette.popup);
+    let cancelled = ui.button(text::cancel()).clicked();
+    let sure = RichText::new(text::confirm_clear()).color(palette.popup);
     let confirmed = ui.add(egui::Button::new(sure).fill(palette.accent)).clicked();
     if cancelled || confirmed {
         *pending = None;

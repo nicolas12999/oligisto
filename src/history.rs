@@ -1,5 +1,6 @@
 //! Bookmarks and visited pages.
 
+use crate::text;
 use anyhow::{Context as _, Result};
 use gosub_engine::places::{Bookmark, MemoryPlaces, Places, SqlitePlaces, VisitedPage};
 use gosub_engine::tab::TabId;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 pub struct Visit {
     pub url: String,
     pub title: String,
-    /// `Hoy`, `Ayer` or the date, in local time.
+    /// Today, yesterday or the date, in local time and as it is shown.
     pub day: String,
     /// `HH:MM`, in local time.
     pub time: String,
@@ -105,28 +106,14 @@ impl History {
 
 /// `date` is `YYYY-MM-DD`.
 fn day_name(date: &str, days_ago: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "enero",
-        "febrero",
-        "marzo",
-        "abril",
-        "mayo",
-        "junio",
-        "julio",
-        "agosto",
-        "septiembre",
-        "octubre",
-        "noviembre",
-        "diciembre",
-    ];
     match days_ago {
-        0 => return "Hoy".into(),
-        1 => return "Ayer".into(),
+        0 => return text::today().into(),
+        1 => return text::yesterday().into(),
         _ => {}
     }
     let mut parts = date.split('-').map(|part| part.parse::<usize>().ok());
     match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
-        (Some(year), Some(month @ 1..=12), Some(day)) => format!("{day} de {} de {year}", MONTHS[month - 1]),
+        (Some(year), Some(month @ 1..=12), Some(day)) => text::date(year, month, day),
         _ => date.to_string(),
     }
 }

@@ -1,14 +1,15 @@
 //! What is drawn on every frame: the page, and what goes over it.
 
+use super::drawer::Side;
 use super::omnibox::Target;
 use super::theme::{self, icon_button, icons};
-use super::{sidebar, Browser};
+use super::Browser;
 use crate::downloads::{format_size, Download, State};
 use crate::keys;
 use crate::tab::ErrorPage;
+use crate::text;
 use eframe::egui::{
-    self, epaint::RectShape, pos2, vec2, Align, Align2, Color32, Id, Layout, PointerButton, Pos2, Rect, RichText,
-    Sense, Vec2,
+    self, epaint::RectShape, pos2, vec2, Align, Align2, Color32, Id, Layout, PointerButton, Pos2, Rect, RichText, Sense,
 };
 use egui::emath::GuiRounding as _;
 use gosub_engine::events::{CursorShape, DownloadId, MouseButton, TabCommand};
@@ -43,18 +44,10 @@ impl Browser {
         let ctx = ui.ctx().clone();
         let window = ui.max_rect();
         self.window_frame(ui, window);
-        self.sidebar(ui, window, &mut actions);
+        self.drawer(ui, Side::Left, window, &mut actions);
+        self.drawer(ui, Side::Right, window, &mut actions);
 
-        let left = if self.sidebar.pinned {
-            sidebar::WIDTH
-        } else {
-            sidebar::GAP
-        };
-        let page = Rect::from_min_max(
-            window.min + vec2(left, sidebar::GAP),
-            window.max - Vec2::splat(sidebar::GAP),
-        )
-        .round_to_pixels(ctx.pixels_per_point());
+        let page = self.page_rect(window).round_to_pixels(ctx.pixels_per_point());
         self.page(ui, page, frame, &mut actions);
         self.overlays(&ctx, page);
         self.download_cards(&ctx, page, &mut actions);
@@ -83,10 +76,10 @@ impl Browser {
             Action::RemoveBookmark(url) => self.remove_bookmark(&url, ctx),
             Action::NewPrivateWindow => self.new_private_window(),
             Action::ToggleHistory => self.toggle_history(),
-            Action::ToggleSettings => self.toggle_settings(),
+            Action::ToggleSettings => self.toggle_settings(ctx),
             Action::AcceptDownload(id) => {
                 let Some(dir) = self.settings.downloads() else {
-                    return self.notify("No se encuentra la carpeta de descargas");
+                    return self.notify(text::no_download_dir());
                 };
                 if let Some(command) = self.downloads.accept(id, &dir) {
                     self.send_to_download_tab(id, command);
@@ -119,10 +112,10 @@ impl Browser {
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             ui.vertical_centered(|ui| {
                 ui.add_space(rect.height() / 3.0);
-                ui.heading("Esta pestaña ha dejado de funcionar");
+                ui.heading(text::tab_crashed());
                 ui.label(RichText::new(error).weak());
                 ui.add_space(8.0);
-                if ui.button("Volver a abrirla").clicked() {
+                if ui.button(text::open_again()).clicked() {
                     actions.push(Action::Revive(active));
                 }
             });
@@ -275,37 +268,40 @@ impl Browser {
             ui.set_min_width(200.0);
             if let Some(hit) = &tab.hit {
                 if let Some(link) = &hit.link_url {
-                    if ui.button("Abrir enlace en una pestaña nueva").clicked() {
+                    if ui.button(text::open_link()).clicked() {
                         actions.push(Action::OpenInBackground(link.clone()));
                     }
-                    if ui.button("Copiar enlace").clicked() {
+                    if ui.button(text::copy_link()).clicked() {
                         ui.ctx().copy_text(link.clone());
                     }
                     ui.separator();
                 }
                 if let Some(image) = &hit.image_url {
-                    if ui.button("Abrir imagen en una pestaña nueva").clicked() {
+                    if ui.button(text::open_image()).clicked() {
                         actions.push(Action::OpenInBackground(image.clone()));
                     }
-                    if ui.button("Copiar dirección de la imagen").clicked() {
+                    if ui.button(text::copy_image_address()).clicked() {
                         ui.ctx().copy_text(image.clone());
                     }
                     ui.separator();
                 }
-                if hit.is_editable && ui.button("Pegar").clicked() {
+                if hit.is_editable && ui.button(text::paste()).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 }
             }
-            if ui.add_enabled(tab.can_go_back, egui::Button::new("Atrás")).clicked() {
+            if ui
+                .add_enabled(tab.can_go_back, egui::Button::new(text::back()))
+                .clicked()
+            {
                 tab.send(TabCommand::GoBack);
             }
             if ui
-                .add_enabled(tab.can_go_forward, egui::Button::new("Adelante"))
+                .add_enabled(tab.can_go_forward, egui::Button::new(text::forward()))
                 .clicked()
             {
                 tab.send(TabCommand::GoForward { entry: None });
             }
-            if ui.button("Recargar").clicked() {
+            if ui.button(text::reload()).clicked() {
                 tab.reload(false);
             }
         });
@@ -340,7 +336,7 @@ impl Browser {
         }
     }
 
-    // ── Descargas ───────────────────────────────────────────────────────────
+    // ── Downloads ───────────────────────────────────────────────────────────
 
     /// A card for each download, stacked in the corner of the page.
     fn download_cards(&self, ctx: &egui::Context, page: Rect, actions: &mut Vec<Action>) {
@@ -361,7 +357,7 @@ impl Browser {
                 if let Some(more @ 1..) = list.len().checked_sub(MAX_CARDS) {
                     egui::Frame::popup(ui.style())
                         .inner_margin(egui::Margin::symmetric(12, 6))
-                        .show(ui, |ui| ui.small(format!("Y {more} más")));
+                        .show(ui, |ui| ui.small(text::more(more)));
                 }
                 for download in list.iter().take(MAX_CARDS) {
                     egui::Frame::popup(ui.style()).inner_margin(12).show(ui, |ui| {
@@ -380,7 +376,7 @@ fn download_card(ui: &mut egui::Ui, download: &Download, actions: &mut Vec<Actio
     let finished = matches!(download.state, State::Done { .. } | State::Failed { .. });
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if finished && icon_button(ui, icons::X, "Cerrar", true).clicked() {
+            if finished && icon_button(ui, icons::X, text::close(), true).clicked() {
                 actions.push(Action::DismissDownload(id));
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -397,11 +393,11 @@ fn download_card(ui: &mut egui::Ui, download: &Download, actions: &mut Vec<Actio
             let size = total.map(|t| format!(" · {t}")).unwrap_or_default();
             ui.add(small(format!("{}{size}", download.host)).truncate());
             ui.horizontal(|ui| {
-                let save = RichText::new("Guardar").color(palette.popup);
+                let save = RichText::new(text::save()).color(palette.popup);
                 if ui.add(egui::Button::new(save).fill(palette.accent)).clicked() {
                     actions.push(Action::AcceptDownload(id));
                 }
-                if ui.button("Descartar").clicked() {
+                if ui.button(text::discard()).clicked() {
                     actions.push(Action::DismissDownload(id));
                 }
             });
@@ -415,10 +411,10 @@ fn download_card(ui: &mut egui::Ui, download: &Download, actions: &mut Vec<Actio
             let bar = bar.unwrap_or_else(|| egui::ProgressBar::new(1.0).animate(true));
             ui.add(bar.desired_height(4.0).fill(palette.accent));
             ui.horizontal(|ui| {
-                let total = total.map(|t| format!(" de {t}")).unwrap_or_default();
+                let total = total.map(text::of_total).unwrap_or_default();
                 ui.add(small(format!("{}{total}", format_size(*received))));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(text::cancel()).clicked() {
                         actions.push(Action::CancelDownload(id));
                     }
                 });
@@ -426,11 +422,11 @@ fn download_card(ui: &mut egui::Ui, download: &Download, actions: &mut Vec<Actio
         }
         State::Done { path } => {
             let folder = path.parent().unwrap_or(path).display();
-            ui.add(small(format!("Guardado en {folder}")).truncate())
+            ui.add(small(text::saved_in(folder)).truncate())
                 .on_hover_text(path.display().to_string());
         }
         State::Failed { error } => {
-            let text = RichText::new(format!("Ha fallado: {error}")).small();
+            let text = RichText::new(text::download_failed(error)).small();
             ui.colored_label(ui.visuals().error_fg_color, text);
         }
     }

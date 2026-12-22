@@ -1,6 +1,8 @@
 //! The browser: its tabs, the engine's events and the keyboard shortcuts. What is drawn is in
 //! [`ui`].
 
+mod bookmarks;
+mod drawer;
 mod omnibox;
 mod panels;
 mod sidebar;
@@ -15,7 +17,9 @@ use crate::pages::Look;
 use crate::profile::Profile;
 use crate::settings::Settings;
 use crate::tab::{decode_favicon, ErrorPage, Tab};
+use crate::text;
 use anyhow::{anyhow, Result};
+use drawer::Drawer;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use gosub_engine::events::{EngineEvent, LoadError, NavigationEvent, TabCommand};
 use gosub_engine::places::Places as _;
@@ -23,7 +27,6 @@ use gosub_engine::tab::TabId;
 use omnibox::{Omnibox, Target};
 use panels::Panel;
 use parking_lot::Mutex;
-use sidebar::Sidebar;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -48,7 +51,10 @@ pub struct Browser {
     /// A copy of the bookmarks: they are drawn on every frame and live in SQLite.
     bookmarks: Vec<BookmarkTile>,
     downloads: Downloads,
-    sidebar: Sidebar,
+    sidebar: Drawer,
+    /// Scroll the tab list to the current one on the next frame.
+    scroll_to_active: bool,
+    bookmark_bar: Drawer,
     /// The address bar, when it is open.
     omnibox: Option<Omnibox>,
     /// Give the keyboard to the page on the next frame.
@@ -80,6 +86,7 @@ impl Browser {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let (private, profile_dir) = (profile.private, profile.dir.clone());
         let settings = Settings::load(&profile_dir);
+        text::set_language(settings.language);
         theme::install(&cc.egui_ctx, private);
         theme::set_theme(&cc.egui_ctx, settings.theme);
 
@@ -96,11 +103,13 @@ impl Browser {
             closed: Vec::new(),
             bookmarks: Vec::new(),
             downloads: Downloads::default(),
-            sidebar: Sidebar::new(settings.sidebar_pinned),
+            sidebar: Drawer::new(settings.sidebar_pinned),
+            scroll_to_active: false,
+            bookmark_bar: Drawer::new(settings.bookmark_bar_pinned),
             omnibox: None,
             focus_page: true,
             // Until it is drawn: this way the first tabs are not laid out twice.
-            page_size: egui::Vec2::from(crate::WINDOW_SIZE) - egui::Vec2::splat(2.0 * sidebar::GAP),
+            page_size: egui::Vec2::from(crate::WINDOW_SIZE) - egui::Vec2::splat(2.0 * drawer::GAP),
             notice: None,
             window_title: String::new(),
             settings,
@@ -142,7 +151,9 @@ impl Browser {
     fn apply_settings(&mut self, ctx: &egui::Context) {
         theme::set_theme(ctx, self.settings.theme);
         let template = self.settings.search_template().to_string();
-        if std::mem::replace(&mut *self.look.search.lock(), template.clone()) != template {
+        let other_engine = std::mem::replace(&mut *self.look.search.lock(), template.clone()) != template;
+        // Without a shortcut: both have to be done.
+        if text::set_language(self.settings.language) | other_engine {
             self.refresh_home();
         }
     }
@@ -159,7 +170,7 @@ impl Browser {
     fn clear_history(&mut self) {
         self.engine.history().clear_history();
         self.refresh_home();
-        self.notify("Historial borrado");
+        self.notify(text::history_cleared());
     }
 
     /// Opens a private window: another process, which shares nothing with this one but the profile
@@ -177,7 +188,7 @@ impl Browser {
             Ok(mut window) => {
                 std::thread::spawn(move || window.wait());
             }
-            Err(e) => self.notify(format!("No se puede abrir la ventana de incógnito: {e}")),
+            Err(e) => self.notify(text::cannot_open_private(e)),
         }
     }
 
@@ -213,7 +224,7 @@ impl Browser {
         self.omnibox = None;
         self.panel = None;
         self.focus_page = true;
-        self.sidebar.scroll_to_active = true;
+        self.scroll_to_active = true;
     }
 
     fn close_tab(&mut self, index: usize, ctx: &egui::Context, frame: &eframe::Frame) {
@@ -305,13 +316,13 @@ impl Browser {
         let history = self.engine.history();
         let notice = if self.is_bookmarked(&tab.url) {
             history.remove_bookmark(&tab.url);
-            "Marcador eliminado"
+            text::bookmark_removed()
         } else {
             history.add_bookmark(&tab.url, tab.label());
             if let Some(icon) = &tab.favicon_bytes {
                 history.set_bookmark_favicon(&tab.url, icon);
             }
-            "Añadido a marcadores"
+            text::bookmark_added()
         };
         self.notify(notice);
         self.load_bookmarks(ctx);
@@ -364,7 +375,7 @@ impl Browser {
             EngineEvent::FormInvalid { message, .. } => self.notify(message),
             EngineEvent::PickerRequested { tab_id, .. } => {
                 self.with(tab_id, |tab| tab.send(TabCommand::PickerClosed));
-                self.notify("Los selectores de fecha y color todavía no están disponibles");
+                self.notify(text::no_pickers());
             }
             EngineEvent::TabCrashed { tab_id, error, .. } => {
                 log::error!("la pestaña {tab_id:?} ha dejado de funcionar: {error}");
@@ -375,7 +386,7 @@ impl Browser {
             }
             EngineEvent::RendererCrashed { site, error, .. } => {
                 log::error!("el proceso que pinta {site} ha fallado: {error}");
-                self.notify(format!("Ha fallado el proceso que muestra {site}. Recarga la página."));
+                self.notify(text::renderer_crashed(site));
             }
             _ => {}
         }
@@ -436,7 +447,7 @@ impl Browser {
             }
             NavigationEvent::FailedUrl { url, .. } => {
                 tab.loading = false;
-                self.notify(format!("La dirección no es válida: {url}"));
+                self.notify(text::wrong_address(url));
             }
             NavigationEvent::Cancelled { .. } => {
                 tab.loading = false;
@@ -454,7 +465,7 @@ impl Browser {
         }
     }
 
-    // ── Atajos ──────────────────────────────────────────────────────────────
+    // ── Shortcuts ───────────────────────────────────────────────────────────
 
     fn shortcuts(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let pressed = |modifiers: Modifiers, key: Key| {
@@ -475,7 +486,7 @@ impl Browser {
             self.toggle_history();
         }
         if pressed(ctrl, Key::Comma) {
-            self.toggle_settings();
+            self.toggle_settings(ctx);
         }
         if pressed(ctrl_shift, Key::R) {
             self.tab().reload(true);
@@ -490,6 +501,9 @@ impl Browser {
         }
         if pressed(ctrl, Key::T) {
             self.open_omnibox(Target::NewTab);
+        }
+        if pressed(ctrl_shift, Key::B) {
+            self.bookmark_bar.pinned = !self.bookmark_bar.pinned;
         }
         if pressed(ctrl, Key::B) {
             self.sidebar.pinned = !self.sidebar.pinned;
@@ -600,7 +614,7 @@ impl eframe::App for Browser {
                 None => self.notice = None,
             }
         }
-        let suffix = if self.private { " (incógnito)" } else { "" };
+        let suffix = if self.private { text::private_title() } else { "" };
         let title = format!("{} — {}{suffix}", self.tab().label(), crate::NAME);
         // Only when it changes: every command to the window asks for another frame, so it would
         // never stop.

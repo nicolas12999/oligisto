@@ -4,6 +4,7 @@ use super::theme::{self, icon_font, icons};
 use super::ui::{link_text, Action};
 use super::Browser;
 use crate::address::{self, HOME};
+use crate::text;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, FontId, Id, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke,
 };
@@ -206,15 +207,15 @@ impl Browser {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);
                 if omnibox.target == Target::Current && omnibox.text == *url && address::is_insecure(url) {
-                    ui.label(RichText::new("No seguro").small().color(palette.warning))
-                        .on_hover_text("La conexión con este sitio no está cifrada");
+                    ui.label(RichText::new(text::not_secure()).small().color(palette.warning))
+                        .on_hover_text(text::not_encrypted());
                 }
                 let output = egui::TextEdit::singleline(&mut omnibox.text)
                     .id(id)
                     .frame(egui::Frame::NONE)
                     .font(FontId::proportional(16.0))
                     .vertical_align(Align::Center)
-                    .hint_text("Busca o escribe una dirección")
+                    .hint_text(text::search_or_address())
                     .desired_width(ui.available_width())
                     .show(ui);
                 if std::mem::take(&mut omnibox.select_all) {

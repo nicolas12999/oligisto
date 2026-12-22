@@ -108,12 +108,25 @@ pub fn install(ctx: &egui::Context, private: bool) {
     #[cfg(target_os = "linux")]
     follow_desktop_theme(ctx);
 
+    ctx.set_fonts(fonts());
+
+    for theme in [Theme::Dark, Theme::Light] {
+        ctx.style_mut_of(theme, |style| apply(style, palette(theme == Theme::Dark)));
+    }
+}
+
+fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let inter = FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.otf"));
     fonts.font_data.insert("inter".into(), Arc::new(inter));
-    // egui's own stay behind it, for what Inter does not have.
+    // Neither Inter nor egui's own have Chinese. Just the usual characters (GB 2312) and nothing else:
+    // the whole typeface takes eight megabytes.
+    let noto = FontData::from_static(include_bytes!("../../assets/fonts/NotoSansSC-Subset.otf"));
+    fonts.font_data.insert("noto-sc".into(), Arc::new(noto));
+    // egui's own stay behind them, for what Inter does not have.
     if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
         family.insert(0, "inter".into());
+        family.insert(1, "noto-sc".into());
     }
     // In a family of its own: its codes are for private use, and another typeface may draw
     // something else for them.
@@ -122,11 +135,7 @@ pub fn install(ctx: &egui::Context, private: bool) {
     fonts
         .families
         .insert(FontFamily::Name(ICONS.into()), vec![ICONS.into()]);
-    ctx.set_fonts(fonts);
-
-    for theme in [Theme::Dark, Theme::Light] {
-        ctx.style_mut_of(theme, |style| apply(style, palette(theme == Theme::Dark)));
-    }
+    fonts
 }
 
 pub fn set_theme(ctx: &egui::Context, choice: ThemeChoice) {
@@ -278,4 +287,28 @@ pub fn tinted_icon_button(ui: &mut egui::Ui, icon: &str, hint: &str, enabled: bo
     ui.painter()
         .text(rect.center(), Align2::CENTER_CENTER, icon, icon_font(17.0), color);
     response.on_hover_text(hint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text;
+
+    /// Without the typeface, or with a character it does not have, there would be boxes instead.
+    #[test]
+    fn every_text_can_be_drawn() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        // The fonts are not there until the first frame.
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let font = FontId::proportional(13.5);
+        let names = text::Language::NAMES.map(|(_, name)| ("language", [name; 3]));
+        for (name, texts) in text::ALL.iter().chain(&names) {
+            for text in texts {
+                assert!(ctx.fonts_mut(|f| f.has_glyphs(&font, text)), "{name}: {text}");
+            }
+        }
+        // One that is not in GB 2312, to know that the question means something.
+        assert!(!ctx.fonts_mut(|f| f.has_glyphs(&font, "龘")));
+    }
 }

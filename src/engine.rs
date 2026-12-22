@@ -5,6 +5,7 @@ use crate::gpu::Gpu;
 use crate::history::History;
 use crate::pages::Look;
 use crate::profile::Profile;
+use crate::text;
 use anyhow::{anyhow, Context as _, Result};
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -157,7 +158,7 @@ impl Engine {
                     .viewport(Viewport::new(0, 0, width.max(1), height.max(1)))
                     .create(),
             )
-            .map_err(|e| anyhow!("no se puede abrir la pestaña: {e}"))?;
+            .map_err(|e| anyhow!(text::cannot_open_tab(e)))?;
 
         let (commands, mut queue) = unbounded_channel();
         let target = handle.clone();

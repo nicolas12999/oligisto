@@ -3,6 +3,7 @@
 
 use super::theme::{self, icon_button, icons};
 use super::Browser;
+use crate::text;
 use eframe::egui::{
     self, epaint::RectShape, pos2, Color32, CursorIcon, Id, PointerButton, Rect, Response, Sense, Stroke, StrokeKind,
     ViewportCommand,
@@ -114,19 +115,19 @@ impl Browser {
 
     pub(super) fn window_buttons(&self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if icon_button(ui, icons::X, "Cerrar la ventana", true).clicked() {
+        if icon_button(ui, icons::X, text::close_window(), true).clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         let filled = maximized(&ctx);
         let (icon, hint) = if filled {
-            (icons::CORNERS_IN, "Restaurar")
+            (icons::CORNERS_IN, text::restore())
         } else {
-            (icons::CORNERS_OUT, "Maximizar")
+            (icons::CORNERS_OUT, text::maximize())
         };
         if icon_button(ui, icon, hint, true).clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!filled));
         }
-        if icon_button(ui, icons::MINUS, "Minimizar", true).clicked() {
+        if icon_button(ui, icons::MINUS, text::minimize(), true).clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
     }

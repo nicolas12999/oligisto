@@ -16,6 +16,7 @@ mod pages;
 mod profile;
 mod settings;
 mod tab;
+mod text;
 
 use std::process::ExitCode;
 

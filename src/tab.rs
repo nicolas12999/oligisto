@@ -2,6 +2,7 @@
 
 use crate::address;
 use crate::engine::{Engine, EngineTab};
+use crate::text;
 use eframe::egui;
 use gosub_engine::events::{CursorShape, HitTestResponse, HitTestToken, TabCommand};
 use gosub_engine::tab::TabId;
@@ -117,7 +118,7 @@ impl Tab {
         if !self.title.trim().is_empty() {
             &self.title
         } else if address::display(&self.url).is_empty() {
-            "Nueva pestaña"
+            text::new_tab()
         } else {
             &self.url
         }

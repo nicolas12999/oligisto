@@ -1,5 +1,6 @@
 //! Downloads: the engine offers them, and here they are decided on, named and followed.
 
+use crate::text;
 use gosub_engine::events::{DownloadId, DownloadOfferId, EngineEvent, TabCommand};
 use gosub_engine::tab::TabId;
 use std::path::{Path, PathBuf};
@@ -134,7 +135,7 @@ fn safe_name(suggested: &str) -> String {
         name.pop();
     }
     if name.is_empty() {
-        "descarga".to_string()
+        text::download_name().to_string()
     } else {
         name
     }
@@ -167,7 +168,7 @@ pub fn format_size(bytes: u64) -> String {
     if unit == 0 {
         format!("{bytes} B")
     } else {
-        format!("{size:.1} {}", UNITS[unit]).replace('.', ",")
+        format!("{} {}", text::decimal(size), UNITS[unit])
     }
 }
 

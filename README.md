@@ -6,7 +6,7 @@ A desktop web browser written in Rust, on top of the
 pages on the GPU. There is no GTK, no Qt and no webview.
 
 It is at an early stage: good for reading pages and filling in simple forms, not for everyday
-browsing. The interface is in Spanish.
+browsing. The interface is in Spanish, English or Mandarin Chinese.
 
 ## Build and run
 
@@ -35,6 +35,8 @@ window, and everything else shows up when it is needed.
 
 - **The sidebar is hidden.** It slides in when the mouse reaches the left edge, and `Ctrl+B` pins
   it. It holds the tabs, the bookmarks, navigation, the menu and the window buttons.
+- **The bookmark bar is hidden too**, at the right edge. It works the same way, lists the bookmarks
+  by name, and `Ctrl+Shift+B` pins it. In a narrow window it floats even if it is pinned.
 - **The address bar floats** over the page. `Ctrl+L` opens it with the current address and
   `Ctrl+T` opens it empty, for a new tab.
 - **The window has no system frame.** Drag its top edge or any gap in the sidebar to move it, and
@@ -46,6 +48,7 @@ window, and everything else shows up when it is needed.
 | `Ctrl+Tab`, `Ctrl+1`…`9` | Switch tabs |
 | `Ctrl+L` or `Alt+D` | Open the address bar |
 | `Ctrl+B` | Pin or hide the sidebar |
+| `Ctrl+Shift+B` | Pin or hide the bookmark bar |
 | `Ctrl+Shift+P` | New private window |
 | `Ctrl+H` | History |
 | `Ctrl+,` | Settings |
@@ -61,7 +64,7 @@ window, and everything else shows up when it is needed.
 - An address bar that tells addresses from searches (`? text` forces a search) and suggests
   bookmarks and visited pages.
 - History by day, with search, and a way to forget one page or all of them.
-- Settings: theme, sidebar, default zoom, search engine, downloads folder, and clearing the history
+- Settings: language, theme, both bars, default zoom, search engine, downloads folder, and clearing the history
   or the cookies and site data.
 - Error pages that explain what went wrong, invalid certificates included.
 
@@ -78,8 +81,11 @@ visit or from your internet provider.
 ## What is missing
 
 - **JavaScript.** The engine has initial support through V8, which is off here: it only works
-  without isolating the process that renders the page. This is also why the search engines on offer
-  are the ones that work without it.
+  without isolating the process that renders the page.
+- **Searching, some of the time.** Startpage, the default search engine, checks its visitors with
+  JavaScript (in December 2026, with [Anubis](https://anubis.techaro.lol)). When it does, the page
+  stays at "Verifying your request" and there are no results. Brave may ask for a captcha instead.
+  Settings take any other engine that works without JavaScript.
 - **Isolated rendering.** On Linux the engine runs the network, cookies, storage and image decoding
   in sandboxed processes, but with Vello the HTML and CSS are handled in the main process. Keep that
   in mind before opening pages you do not trust.
@@ -96,10 +102,12 @@ visit or from your internet provider.
 | `src/app.rs` | Browser state, engine events and shortcuts |
 | `src/app/ui.rs` | The page, notices and downloads |
 | `src/app/sidebar.rs`, `src/app/omnibox.rs` | The sidebar and the address bar |
+| `src/app/bookmarks.rs`, `src/app/drawer.rs` | The bookmark bar, and how both bars hide and show |
 | `src/app/panels.rs` | Settings and history |
 | `src/app/window.rs`, `src/app/theme.rs` | The frameless window, and colours, typeface and icons |
 | `src/tab.rs`, `src/keys.rs` | Each tab, and keyboard translation |
 | `src/address.rs` | Address or search |
+| `src/text.rs` | What the interface says, in every language |
 | `src/pages.rs`, `src/load_error.rs` | Home and error pages |
 | `src/profile.rs`, `src/settings.rs`, `src/history.rs`, `src/downloads.rs` | Data on disk and downloads |
 
@@ -123,10 +131,12 @@ Gosub does not publish releases, so `Cargo.toml` pins it to a commit. To change 
 
 ## Credits
 
-The typeface is [Inter](https://rsms.me/inter/) (OFL licence, in `assets/fonts`) and the icons are
-from [Phosphor](https://phosphoricons.com).
+The typeface is [Inter](https://rsms.me/inter/), with
+[Noto Sans SC](https://github.com/notofonts/noto-cjk) for Chinese, cut down to the characters of
+GB 2312. Both are under the OFL licence, in `assets/fonts`. The icons are from
+[Phosphor](https://phosphoricons.com).
 
 ## License
 
-Oligisto is under the [MIT license](LICENSE). The Inter typeface keeps its own
-[OFL license](assets/fonts/Inter-OFL.txt).
+Oligisto is under the [MIT license](LICENSE). The typefaces keep their own OFL license:
+[Inter](assets/fonts/Inter-OFL.txt) and [Noto Sans SC](assets/fonts/NotoSansSC-OFL.txt).

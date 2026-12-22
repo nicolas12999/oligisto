@@ -1,6 +1,7 @@
 //! What the user can configure, kept as JSON in the profile.
 
 use crate::tab::ZOOM_STEPS;
+use crate::text::{self, Language};
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -17,25 +18,31 @@ pub enum ThemeChoice {
     Dark,
 }
 
-/// Only engines that answer without JavaScript, which the engine does not run yet.
+/// Both may ask for proof that there is a person behind, which takes JavaScript, and the engine does
+/// not run it yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchEngine {
     #[default]
-    DuckDuckGo,
+    // The one there was before: without this, the whole file would be taken for a broken one.
+    #[serde(alias = "duckduckgo")]
+    Startpage,
     Brave,
     Custom,
 }
 
-const DUCKDUCKGO: &str = "https://lite.duckduckgo.com/lite/?q=%s";
+const STARTPAGE: &str = "https://www.startpage.com/sp/search?query=%s";
 const BRAVE: &str = "https://search.brave.com/search?q=%s";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: Language,
     pub theme: ThemeChoice,
     /// Whether the sidebar starts pinned. It starts hidden otherwise.
     pub sidebar_pinned: bool,
+    /// The same for the bookmark bar, at the other side.
+    pub bookmark_bar_pinned: bool,
     pub default_zoom: f32,
     pub search: SearchEngine,
     /// The URL of the custom engine, with `%s` where the query goes.
@@ -47,8 +54,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             theme: ThemeChoice::default(),
             sidebar_pinned: false,
+            bookmark_bar_pinned: false,
             default_zoom: 1.0,
             search: SearchEngine::default(),
             custom_search: String::new(),
@@ -81,7 +90,7 @@ impl Settings {
         let partial = path.with_extension("json.new");
         std::fs::write(&partial, serde_json::to_vec_pretty(self)?)
             .and_then(|()| std::fs::rename(&partial, &path))
-            .with_context(|| format!("no se puede guardar {}", path.display()))
+            .with_context(|| text::cannot_save(path.display()))
     }
 
     /// The URL searches go to, with `%s` where the query goes.
@@ -89,7 +98,7 @@ impl Settings {
         match self.search {
             SearchEngine::Brave => BRAVE,
             SearchEngine::Custom if valid_template(&self.custom_search) => self.custom_search.trim(),
-            SearchEngine::DuckDuckGo | SearchEngine::Custom => DUCKDUCKGO,
+            SearchEngine::Startpage | SearchEngine::Custom => STARTPAGE,
         }
     }
 
@@ -134,7 +143,9 @@ mod tests {
         assert_eq!(Settings::load(&dir), Settings::default());
         let settings = Settings {
             theme: ThemeChoice::Dark,
+            language: Language::Chinese,
             sidebar_pinned: true,
+            bookmark_bar_pinned: true,
             default_zoom: 1.25,
             ..Default::default()
         };
@@ -145,6 +156,14 @@ mod tests {
         std::fs::write(dir.join(FILE), r#"{"search":"brave","default_zoom":7.0}"#).unwrap();
         let loaded = Settings::load(&dir);
         assert_eq!((loaded.search, loaded.default_zoom), (SearchEngine::Brave, 1.0));
+
+        // The search engine that is gone does not take the rest of the settings with it.
+        std::fs::write(dir.join(FILE), r#"{"search":"duckduckgo","theme":"dark"}"#).unwrap();
+        let loaded = Settings::load(&dir);
+        assert_eq!(
+            (loaded.search, loaded.theme),
+            (SearchEngine::Startpage, ThemeChoice::Dark)
+        );
 
         std::fs::write(dir.join(FILE), "{").unwrap();
         assert_eq!(Settings::load(&dir), Settings::default());
@@ -167,10 +186,10 @@ mod tests {
             search: SearchEngine::Custom,
             ..Default::default()
         };
-        assert_eq!(settings.search_template(), DUCKDUCKGO);
+        assert_eq!(settings.search_template(), STARTPAGE);
         settings.custom_search = " https://a.test/?q=%s ".into();
         assert_eq!(settings.search_template(), "https://a.test/?q=%s");
-        assert!(valid_template(DUCKDUCKGO) && valid_template(BRAVE));
+        assert!(valid_template(STARTPAGE) && valid_template(BRAVE));
     }
 
     #[test]

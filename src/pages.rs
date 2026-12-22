@@ -2,6 +2,7 @@
 
 use crate::address::HOME;
 use crate::app::shorten;
+use crate::text;
 use gosub_engine::events::{BlockReason, LoadError, TlsFailureKind};
 use gosub_engine::internal_pages::{InternalPages, PageResponse};
 use gosub_engine::places::{Places, PlacesHandle};
@@ -64,24 +65,30 @@ pub fn register(pages: &InternalPages, places: PlacesHandle, look: Arc<Look>) {
 fn home(places: &dyn Places, look: &Look) -> String {
     let mut below = String::new();
     if look.private {
-        below.push_str(
-            "<p class=\"about\">Al cerrar esta ventana se olvidan las páginas visitadas, las cookies y los datos \
-             de los sitios. Se conservan los marcadores y los archivos que descargues.</p>\
-             <p class=\"about\">Los sitios y tu proveedor de internet sí pueden ver lo que haces.</p>",
-        );
+        for paragraph in [text::private_forgets(), text::private_limits()] {
+            let _ = write!(below, "<p class=\"about\">{paragraph}</p>");
+        }
     } else {
         let bookmarks = places.bookmarks();
-        link_list(&mut below, "Marcadores", bookmarks.iter().map(|b| (&*b.url, &*b.title)));
+        link_list(
+            &mut below,
+            text::bookmarks(),
+            bookmarks.iter().map(|b| (&*b.url, &*b.title)),
+        );
         let mut visited = places.query_visited("", 12);
         visited.retain(|v| !bookmarks.iter().any(|b| b.url == v.url));
         visited.truncate(8);
         let links = visited.iter().map(|v| (&*v.url, &*v.title));
-        link_list(&mut below, "Más visitados", links);
+        link_list(&mut below, text::most_visited(), links);
     }
-    let brand = if look.private { "Modo incógnito" } else { crate::NAME };
+    let brand = if look.private {
+        text::private_mode()
+    } else {
+        crate::NAME
+    };
     let form = search_form(&look.search.lock());
     document(
-        "Inicio",
+        text::home_title(),
         &format!("<h1 class=\"brand\">{brand}</h1>{form}{below}"),
         look,
     )
@@ -99,7 +106,8 @@ fn search_form(template: &str) -> String {
         let _ = if value == "%s" {
             write!(
                 fields,
-                "<input type=\"text\" name=\"{name}\" placeholder=\"Buscar en la web\" autofocus>"
+                "<input type=\"text\" name=\"{name}\" placeholder=\"{}\" autofocus>",
+                escape(text::search_web())
             )
         } else {
             write!(
@@ -134,8 +142,9 @@ pub fn error(url: &str, error: &LoadError, look: &Look) -> String {
         title,
         &format!(
             "<h1>{title}</h1><p>{explanation}</p><p class=\"weak\">{url}</p>\
-             <p><a href=\"{url}\">Volver a intentarlo</a></p>\
+             <p><a href=\"{url}\">{}</a></p>\
              <div class=\"detail\">{}</div>",
+            text::try_again(),
             escape(&error.to_string())
         ),
         look,
@@ -144,50 +153,42 @@ pub fn error(url: &str, error: &LoadError, look: &Look) -> String {
 
 fn explain(error: &LoadError) -> (&'static str, &'static str) {
     match error {
-        LoadError::Connect { .. } => (
-            "No se puede conectar",
-            "El servidor no existe o no responde. Comprueba la dirección y tu conexión a internet.",
-        ),
-        LoadError::Timeout { .. } => ("El servidor tarda demasiado", "No ha respondido a tiempo."),
+        LoadError::Connect { .. } => (text::connect_error(), text::connect_error_why()),
+        LoadError::Timeout { .. } => (text::timeout_error(), text::timeout_error_why()),
         LoadError::Tls { kind, .. } => (
-            "La conexión no es segura",
+            text::tls_error(),
             match kind {
-                TlsFailureKind::Expired => "El certificado del sitio ha caducado.",
-                TlsFailureKind::NotYetValid => "El certificado del sitio todavía no es válido.",
-                TlsFailureKind::UnknownIssuer => "No se reconoce a quien ha emitido el certificado del sitio.",
-                TlsFailureKind::HostnameMismatch => "El certificado es de otro sitio.",
-                TlsFailureKind::Revoked => "El certificado del sitio ha sido revocado.",
-                _ => "No se ha podido establecer una conexión cifrada con el sitio.",
+                TlsFailureKind::Expired => text::tls_expired(),
+                TlsFailureKind::NotYetValid => text::tls_not_yet_valid(),
+                TlsFailureKind::UnknownIssuer => text::tls_unknown_issuer(),
+                TlsFailureKind::HostnameMismatch => text::tls_wrong_host(),
+                TlsFailureKind::Revoked => text::tls_revoked(),
+                _ => text::tls_other(),
             },
         ),
         LoadError::Blocked { reason } => (
-            "Página bloqueada",
+            text::blocked_error(),
             match reason {
-                BlockReason::BadPort => "Ese puerto está reservado para otros servicios.",
-                BlockReason::UnsupportedScheme => "El navegador no conoce ese tipo de dirección.",
-                _ => "Una política de seguridad impide cargarla.",
+                BlockReason::BadPort => text::blocked_port(),
+                BlockReason::UnsupportedScheme => text::blocked_scheme(),
+                _ => text::blocked_policy(),
             },
         ),
-        LoadError::InvalidUrl { .. } => ("La dirección no es válida", "Revisa que esté bien escrita."),
-        LoadError::Redirect { .. } => (
-            "Redirección incorrecta",
-            "El sitio redirige a un lugar al que no se puede llegar.",
-        ),
-        LoadError::Transfer { .. } => ("Conexión interrumpida", "La conexión se ha cortado antes de terminar."),
-        LoadError::Io { .. } => ("No se puede leer", "Ha fallado el acceso a un archivo local."),
-        LoadError::Content { .. } => (
-            "No se puede mostrar",
-            "La respuesta no se ha podido interpretar como una página.",
-        ),
-        _ => ("No se puede cargar la página", "Ha ocurrido un error inesperado."),
+        LoadError::InvalidUrl { .. } => (text::url_error(), text::url_error_why()),
+        LoadError::Redirect { .. } => (text::redirect_error(), text::redirect_error_why()),
+        LoadError::Transfer { .. } => (text::transfer_error(), text::transfer_error_why()),
+        LoadError::Io { .. } => (text::file_error(), text::file_error_why()),
+        LoadError::Content { .. } => (text::content_error(), text::content_error_why()),
+        _ => (text::other_error(), text::other_error_why()),
     }
 }
 
 fn document(title: &str, body: &str, look: &Look) -> String {
     let colors = look.colors();
     format!(
-        "<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>{title}</title>\
-         <style>{colors}{STYLE}</style></head><body><main>{body}</main></body></html>"
+        "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{title}</title>\
+         <style>{colors}{STYLE}</style></head><body><main>{body}</main></body></html>",
+        text::html_language()
     )
 }
 
