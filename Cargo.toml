@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.92"
 description = "A desktop web browser built on the Gosub engine"
 repository = "https://github.com/nicolas12999/oligisto"
+license = "MIT"
 readme = "README.md"
 keywords = ["browser", "gosub", "egui", "web"]
 publish = false

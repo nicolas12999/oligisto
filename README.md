@@ -125,3 +125,8 @@ Gosub does not publish releases, so `Cargo.toml` pins it to a commit. To change 
 
 The typeface is [Inter](https://rsms.me/inter/) (OFL licence, in `assets/fonts`) and the icons are
 from [Phosphor](https://phosphoricons.com).
+
+## License
+
+Oligisto is under the [MIT license](LICENSE). The Inter typeface keeps its own
+[OFL license](assets/fonts/Inter-OFL.txt).
