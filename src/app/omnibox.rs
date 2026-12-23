@@ -1,12 +1,12 @@
 //! The address bar, which floats over the page while it is used.
 
-use super::theme::{self, icon_font, icons};
+use super::theme::{self, icon_font, icons, row_cross, ICON_BUTTON};
 use super::ui::{link_text, Action};
 use super::Browser;
 use crate::address::{self, HOME};
 use crate::text;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, FontId, Id, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke,
+    self, pos2, vec2, Align, Align2, FontId, Id, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, Vec2,
 };
 use egui::text::CCursorRange;
 use gosub_engine::places::Places as _;
@@ -150,6 +150,7 @@ impl Browser {
         let palette = theme::palette(ctx.global_style().visuals.dark_mode);
         let width = MAX_WIDTH.min(page.width() - 32.0);
         let top = page.top() + (page.height() * 0.16).min(140.0);
+        let mut forgotten = None;
         let area = egui::Area::new(Id::new("omnibox"))
             .order(egui::Order::Foreground)
             .movable(false)
@@ -178,13 +179,21 @@ impl Browser {
                         }
                         ui.add_space(4.0);
                         for (index, item) in omnibox.items.iter().enumerate() {
-                            if suggestion_row(ui, item, omnibox.selected == Some(index)).clicked() {
-                                actions.push(Action::Go(item.url.clone(), omnibox.target));
+                            let selected = omnibox.selected == Some(index);
+                            if suggestion_row(ui, item, selected, omnibox.target, actions) {
+                                forgotten = Some(item.url.clone());
                             }
                         }
                     });
             });
         omnibox.rect = Some(area.response.rect);
+        if let Some(url) = forgotten {
+            self.engine.history().forget(&url);
+            self.refresh_home();
+            // Asked for again, so that another one takes its place.
+            omnibox.items = self.suggest(omnibox.text.trim());
+            omnibox.selected = None;
+        }
         self.omnibox = Some(omnibox);
     }
 
@@ -232,11 +241,20 @@ impl Browser {
     }
 }
 
-fn suggestion_row(ui: &mut egui::Ui, item: &Suggestion, selected: bool) -> egui::Response {
+/// `true` if it is to be forgotten.
+fn suggestion_row(
+    ui: &mut egui::Ui,
+    item: &Suggestion,
+    selected: bool,
+    target: Target,
+    actions: &mut Vec<Action>,
+) -> bool {
     let palette = theme::of(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &item.title));
-    if selected || response.hovered() {
+    // Not `response.hovered()`, which is false over the button.
+    let hovered = ui.rect_contains_pointer(rect);
+    if selected || hovered {
         let fill = if selected { palette.selected } else { palette.hover };
         ui.painter().rect_filled(rect, 10.0, fill);
     }
@@ -249,9 +267,18 @@ fn suggestion_row(ui: &mut egui::Ui, item: &Suggestion, selected: bool) -> egui:
     ui.painter()
         .text(center, Align2::CENTER_CENTER, icon, icon_font(16.0), palette.weak);
 
-    let text = rect.with_min_x(center.x + 17.0).with_max_x(rect.right() - 10.0);
+    // A bookmark would still be suggested without its visits.
+    let cross = !item.bookmark && (selected || hovered);
+    let button = Rect::from_center_size(rect.right_center() - vec2(20.0, 0.0), Vec2::splat(ICON_BUTTON));
+    let forget = row_cross(ui, cross, button, text::forget_visit());
+    let right = if cross { button.left() } else { rect.right() - 10.0 };
+    let text = rect.with_min_x(center.x + 17.0).with_max_x(right);
     link_text(ui, text, &item.title, &item.url);
-    response
+
+    if response.clicked() {
+        actions.push(Action::Go(item.url.clone(), target));
+    }
+    forget
 }
 
 #[cfg(test)]

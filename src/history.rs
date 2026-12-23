@@ -6,7 +6,7 @@ use gosub_engine::places::{Bookmark, MemoryPlaces, Places, SqlitePlaces, Visited
 use gosub_engine::tab::TabId;
 use parking_lot::Mutex;
 use rusqlite::Connection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -32,6 +32,8 @@ pub struct History {
     /// Our own connection to the visits, for what [`Places`] does not offer: listing them by date
     /// and forgetting one. `None` in a private window, which has no history to show.
     db: Option<Mutex<Connection>>,
+    /// What was forgotten in a private window: the engine's store in memory cannot delete one visit.
+    forgotten: Mutex<HashSet<String>>,
     failing: Mutex<HashMap<TabId, String>>,
 }
 
@@ -50,6 +52,7 @@ impl History {
             bookmarks: store,
             visits,
             db,
+            forgotten: Mutex::default(),
             failing: Mutex::default(),
         })
     }
@@ -97,7 +100,10 @@ impl History {
     }
 
     pub fn forget(&self, url: &str) {
-        let Some(db) = &self.db else { return };
+        let Some(db) = &self.db else {
+            self.forgotten.lock().insert(url.to_string());
+            return;
+        };
         if let Err(e) = db.lock().execute("DELETE FROM visits WHERE url = ?1", [url]) {
             log::warn!("no se puede borrar del historial: {e}");
         }
@@ -141,6 +147,7 @@ impl Places for History {
 
     fn record_visit(&self, url: &str, title: &str) {
         if !self.is_failing(url) {
+            self.forgotten.lock().remove(url);
             self.visits.record_visit(url, title);
         }
     }
@@ -152,11 +159,16 @@ impl Places for History {
     }
 
     fn query_visited(&self, query: &str, limit: usize) -> Vec<VisitedPage> {
-        self.visits.query_visited(query, limit)
+        let forgotten = self.forgotten.lock();
+        let mut visited = self.visits.query_visited(query, limit + forgotten.len());
+        visited.retain(|v| !forgotten.contains(&v.url));
+        visited.truncate(limit);
+        visited
     }
 
     fn clear_history(&self) {
         self.visits.clear_history();
+        self.forgotten.lock().clear();
     }
 }
 
@@ -237,6 +249,24 @@ mod tests {
         assert!(private.recent(10).is_empty());
 
         assert!(store.open(false).query_visited("", 10).is_empty());
+    }
+
+    #[test]
+    fn private_visits_are_forgotten_until_the_next_one() {
+        let store = Store::new("private-forget");
+        let private = store.open(true);
+        private.record_visit("https://a.test/", "A");
+        private.record_visit("https://a.test/", "A");
+        private.record_visit("https://b.test/", "B");
+
+        private.forget("https://a.test/");
+        // The one forgotten does not take up the place of another.
+        let left = private.query_visited("", 1);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].url, "https://b.test/");
+
+        private.record_visit("https://a.test/", "A");
+        assert_eq!(private.query_visited("", 10).len(), 2);
     }
 
     #[test]

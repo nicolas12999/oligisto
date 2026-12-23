@@ -62,7 +62,7 @@ window, and everything else shows up when it is needed.
 
 - Tabs, zoom, forms, clipboard, context menu and downloads.
 - An address bar that tells addresses from searches (`? text` forces a search) and suggests
-  bookmarks and visited pages.
+  bookmarks and visited pages, which can be forgotten right there.
 - History by day, with search, and a way to forget one page or all of them.
 - Settings: language, theme, both bars, default zoom, search engine, downloads folder, and clearing the history
   or the cookies and site data.

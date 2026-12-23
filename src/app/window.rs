@@ -113,6 +113,7 @@ impl Browser {
         }
     }
 
+    /// From left to right: close, maximize and minimize.
     pub(super) fn window_buttons(&self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if icon_button(ui, icons::X, text::close_window(), true).clicked() {

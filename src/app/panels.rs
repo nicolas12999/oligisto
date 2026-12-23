@@ -1,7 +1,7 @@
 //! The panels that open over the page: settings and history.
 
 use super::omnibox::Target;
-use super::theme::{self, icon_button, icons};
+use super::theme::{self, icon_button, icons, row_cross, ICON_BUTTON};
 use super::ui::{link_text, Action};
 use super::Browser;
 use crate::history::Visit;
@@ -363,14 +363,9 @@ fn visit_row(ui: &mut egui::Ui, visit: &Visit, actions: &mut Vec<Action>) -> boo
     ui.painter()
         .text(left, egui::Align2::LEFT_CENTER, &visit.time, font, palette.weak);
 
-    let mut forget = false;
-    let mut right = rect.right() - 10.0;
-    if hovered {
-        let button = Rect::from_center_size(rect.right_center() - vec2(20.0, 0.0), Vec2::splat(28.0));
-        right = button.left();
-        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("forget", &visit.url)).max_rect(button));
-        forget = icon_button(&mut ui, icons::X, text::forget_visit(), true).clicked();
-    }
+    let button = Rect::from_center_size(rect.right_center() - vec2(20.0, 0.0), Vec2::splat(ICON_BUTTON));
+    let forget = row_cross(ui, hovered, button, text::forget_visit());
+    let right = if hovered { button.left() } else { rect.right() - 10.0 };
     let text = Rect::from_min_max(pos2(rect.left() + 54.0, rect.top()), pos2(right, rect.bottom()));
     link_text(ui, text, &visit.title, &visit.url);
 

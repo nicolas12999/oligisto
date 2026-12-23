@@ -2,7 +2,7 @@
 
 use super::bookmarks::scroll;
 use super::omnibox::Target;
-use super::theme::{self, icon_button, icon_font, icons};
+use super::theme::{self, icon_button, icon_font, icons, row_cross, ICON_BUTTON};
 use super::ui::Action;
 use super::Browser;
 use crate::address::{self, HOME};
@@ -50,6 +50,10 @@ impl Browser {
     fn navigation_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            self.window_buttons(ui);
+            // The other four go against the right edge.
+            let width = 4.0 * ICON_BUTTON + 3.0 * ui.spacing().item_spacing.x;
+            ui.add_space((ui.available_width() - width).max(0.0));
             let hint = if self.sidebar.pinned {
                 text::hide_sidebar()
             } else {
@@ -93,7 +97,6 @@ impl Browser {
             {
                 tab.reload(false);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.window_buttons(ui));
         });
     }
 
@@ -170,7 +173,10 @@ impl Browser {
 
         let icon = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), Vec2::splat(16.0));
         if tab.loading {
-            ui.put(icon, egui::Spinner::new().size(14.0).color(palette.accent));
+            // Painted, and not added, for the same reason as in `row_cross`.
+            egui::Spinner::new()
+                .color(palette.accent)
+                .paint_at(ui, icon.shrink(1.0));
         } else if let Some(favicon) = &tab.favicon {
             egui::Image::new((favicon.id(), icon.size())).paint_at(ui, icon);
         } else {
@@ -190,14 +196,9 @@ impl Browser {
             );
         }
 
-        let mut closing = false;
-        let mut right = rect.right() - 10.0;
-        if hovered {
-            let close = Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), Vec2::splat(28.0));
-            right = close.left();
-            let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("close", index)).max_rect(close));
-            closing = icon_button(&mut ui, icons::X, &text::with_keys(text::close(), "Ctrl+W"), true).clicked();
-        }
+        let close = Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), Vec2::splat(ICON_BUTTON));
+        let closing = row_cross(ui, hovered, close, &text::with_keys(text::close(), "Ctrl+W"));
+        let right = if hovered { close.left() } else { rect.right() - 10.0 };
         let color = if active { palette.text } else { palette.weak };
         let text = Rect::from_min_max(pos2(icon.right() + 10.0, rect.top()), pos2(right, rect.bottom()));
         ui.new_child(

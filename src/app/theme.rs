@@ -260,15 +260,30 @@ pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(ICONS.into()))
 }
 
+/// Side of the icon buttons.
+pub const ICON_BUTTON: f32 = 28.0;
+
 /// A button without a frame, just the icon.
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, hint: &str, enabled: bool) -> Response {
     let color = of(ui).weak;
     tinted_icon_button(ui, icon, hint, enabled, color)
 }
 
+/// The cross at the right of a row, which only shows while `shown`. `true` if it was pressed.
+pub fn row_cross(ui: &mut egui::Ui, shown: bool, rect: egui::Rect, hint: &str) -> bool {
+    if !shown {
+        // Takes up its id all the same. Otherwise those of everything after it would change as it
+        // comes and goes: egui would lose track of them, and frame them in red in debug builds.
+        ui.skip_ahead_auto_ids(1);
+        return false;
+    }
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("cross").max_rect(rect));
+    icon_button(&mut ui, icons::X, hint, true).clicked()
+}
+
 pub fn tinted_icon_button(ui: &mut egui::Ui, icon: &str, hint: &str, enabled: bool, tint: Color32) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint));
     let palette = of(ui);
     let color = if !enabled {
